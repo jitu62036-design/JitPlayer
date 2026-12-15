@@ -6,6 +6,9 @@ import com.example.data.prefs.UserPreferencesRepository
 import com.example.data.repository.MediaScannerRepository
 import com.example.data.repository.VaultRepository
 import com.example.player.PlaybackController
+import com.example.updater.GitHubReleaseUpdater
+import com.example.updater.UpdateCheckWorker
+import com.example.updater.UpdateNotificationManager
 
 class AuraPlayApplication : Application() {
 
@@ -19,6 +22,8 @@ class AuraPlayApplication : Application() {
         private set
     lateinit var playbackController: PlaybackController
         private set
+    lateinit var releaseUpdater: GitHubReleaseUpdater
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -27,5 +32,9 @@ class AuraPlayApplication : Application() {
         mediaScanner = MediaScannerRepository(this)
         vaultRepository = VaultRepository(this, database.auraDao(), preferences, mediaScanner)
         playbackController = PlaybackController(this, database.auraDao(), preferences)
+        releaseUpdater = GitHubReleaseUpdater(this)
+
+        UpdateNotificationManager.ensureChannel(this)
+        UpdateCheckWorker.scheduleEverySixHours(this)
     }
 }

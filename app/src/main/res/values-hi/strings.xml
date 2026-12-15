@@ -103,4 +103,22 @@
     <string name="confirm">पुष्टि करें</string>
     <string name="save">सहेजें</string>
     <string name="close">बंद करें</string>
+
+    <string name="settings_updates">ऐप अपडेट</string>
+    <string name="check_for_updates">अपडेट जांचें</string>
+    <string name="checking_for_updates">GitHub रिलीज़ जांची जा रही हैं…</string>
+    <string name="update_available_title">नया अपडेट उपलब्ध है</string>
+    <string name="update_now">अभी अपडेट करें</string>
+    <string name="update_later">बाद में</string>
+    <string name="update_up_to_date">आप नवीनतम संस्करण का उपयोग कर रहे हैं</string>
+    <string name="update_repo_label">GitHub रिपॉजिटरी (owner/repo)</string>
+    <string name="update_configure_repo">GitHub रिपॉ सेट करें</string>
+    <string name="update_downloading">अपडेट डाउनलोड हो रहा है…</string>
+    <string name="update_verifying">APK अखंडता और हस्ताक्षर सत्यापित हो रहे हैं…</string>
+    <string name="update_install_permission_title">इंस्टॉल अनुमति आवश्यक है</string>
+    <string name="update_install_permission_desc">एंड्रॉइड सेटिंग्स में AuraPlay को अपडेट इंस्टॉल करने की अनुमति दें, फिर इंस्टॉल पर टैप करें।</string>
+    <string name="update_open_install_settings">इंस्टॉल अनुमति दें</string>
+    <string name="update_install_ready">सत्यापित अपडेट इंस्टॉल करें</string>
+    <string name="update_notif_channel_name">ऐप अपडेट</string>
+    <string name="update_notif_channel_desc">GitHub पर नया AuraPlay संस्करण उपलब्ध होने पर सूचना।</string>
 </resources>

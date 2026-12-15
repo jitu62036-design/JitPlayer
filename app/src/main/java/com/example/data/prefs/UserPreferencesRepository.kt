@@ -35,7 +35,11 @@ data class UserSettings(
     val eqPreset: String = "Flat",
     val bassBoost: Int = 0,
     val virtualizer: Int = 0,
-    val hasVaultPin: Boolean = false
+    val hasVaultPin: Boolean = false,
+    val githubRepo: String = "",
+    val lastUpdateCheckMs: Long = 0L,
+    val dismissedUpdateTag: String = "",
+    val lastNotifiedUpdateTag: String = ""
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -59,6 +63,10 @@ class UserPreferencesRepository(private val context: Context) {
         val VIRTUALIZER = intPreferencesKey("virtualizer")
         val VAULT_PIN_HASH = stringPreferencesKey("vault_pin_hash")
         val VAULT_PIN_SALT = stringPreferencesKey("vault_pin_salt")
+        val GITHUB_REPO = stringPreferencesKey("github_repo")
+        val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
+        val DISMISSED_UPDATE_TAG = stringPreferencesKey("dismissed_update_tag")
+        val LAST_NOTIFIED_UPDATE_TAG = stringPreferencesKey("last_notified_update_tag")
     }
 
     val settingsFlow: Flow<UserSettings> = context.auraDataStore.data.map { prefs ->
@@ -87,7 +95,11 @@ class UserPreferencesRepository(private val context: Context) {
             eqPreset = prefs[Keys.EQ_PRESET] ?: "Flat",
             bassBoost = prefs[Keys.BASS_BOOST] ?: 0,
             virtualizer = prefs[Keys.VIRTUALIZER] ?: 0,
-            hasVaultPin = !prefs[Keys.VAULT_PIN_HASH].isNullOrBlank()
+            hasVaultPin = !prefs[Keys.VAULT_PIN_HASH].isNullOrBlank(),
+            githubRepo = prefs[Keys.GITHUB_REPO] ?: "",
+            lastUpdateCheckMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L,
+            dismissedUpdateTag = prefs[Keys.DISMISSED_UPDATE_TAG] ?: "",
+            lastNotifiedUpdateTag = prefs[Keys.LAST_NOTIFIED_UPDATE_TAG] ?: ""
         )
     }
 
@@ -150,5 +162,21 @@ class UserPreferencesRepository(private val context: Context) {
         val hash = prefs[Keys.VAULT_PIN_HASH] ?: return null
         val salt = prefs[Keys.VAULT_PIN_SALT] ?: return null
         return hash to salt
+    }
+
+    suspend fun setGithubRepo(repo: String) {
+        context.auraDataStore.edit { it[Keys.GITHUB_REPO] = repo.trim() }
+    }
+
+    suspend fun setLastUpdateCheckMs(timestampMs: Long) {
+        context.auraDataStore.edit { it[Keys.LAST_UPDATE_CHECK_MS] = timestampMs }
+    }
+
+    suspend fun setDismissedUpdateTag(tag: String) {
+        context.auraDataStore.edit { it[Keys.DISMISSED_UPDATE_TAG] = tag }
+    }
+
+    suspend fun setLastNotifiedUpdateTag(tag: String) {
+        context.auraDataStore.edit { it[Keys.LAST_NOTIFIED_UPDATE_TAG] = tag }
     }
 }

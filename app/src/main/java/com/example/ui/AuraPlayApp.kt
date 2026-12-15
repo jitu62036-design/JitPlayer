@@ -92,6 +92,7 @@ import com.example.R
 import com.example.data.model.AppLanguage
 import com.example.data.model.MediaItemModel
 import com.example.data.model.MediaType
+import com.example.ui.components.UpdateDialog
 import com.example.ui.screens.AudioPlayerScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.NetworkScreen
@@ -126,7 +127,9 @@ fun AuraPlayApp(
     viewModel: AuraViewModel,
     isInPipMode: Boolean,
     incomingExternalUri: Uri?,
-    onExternalUriConsumed: () -> Unit
+    onExternalUriConsumed: () -> Unit,
+    triggerUpdateNowFromNotification: Boolean = false,
+    onUpdateTriggerConsumed: () -> Unit = {}
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val baseContext = LocalContext.current
@@ -154,7 +157,9 @@ fun AuraPlayApp(
                 activityContext = baseContext,
                 isInPipMode = isInPipMode,
                 incomingExternalUri = incomingExternalUri,
-                onExternalUriConsumed = onExternalUriConsumed
+                onExternalUriConsumed = onExternalUriConsumed,
+                triggerUpdateNowFromNotification = triggerUpdateNowFromNotification,
+                onUpdateTriggerConsumed = onUpdateTriggerConsumed
             )
         }
     }
@@ -166,12 +171,15 @@ private fun AuraPlayRootContent(
     activityContext: Context,
     isInPipMode: Boolean,
     incomingExternalUri: Uri?,
-    onExternalUriConsumed: () -> Unit
+    onExternalUriConsumed: () -> Unit,
+    triggerUpdateNowFromNotification: Boolean,
+    onUpdateTriggerConsumed: () -> Unit
 ) {
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
     val playbackState by viewModel.playbackController.uiState.collectAsStateWithLifecycle()
     val favoriteUris by viewModel.favoriteUris.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
 
     var activePlayer by remember { mutableStateOf(ActiveFullScreenPlayer.NONE) }
     var hasMediaPermission by remember { mutableStateOf(checkMediaPermissions(activityContext)) }
@@ -244,6 +252,23 @@ private fun AuraPlayRootContent(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) {
         viewModel.refreshLibrary()
+    }
+
+    val installPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        viewModel.refreshInstallPermissionState()
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.checkForUpdates(manual = false)
+    }
+
+    LaunchedEffect(triggerUpdateNowFromNotification) {
+        if (triggerUpdateNowFromNotification) {
+            viewModel.checkForUpdates(manual = true, autoDownloadIfAvailable = true)
+            onUpdateTriggerConsumed()
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -509,6 +534,24 @@ private fun AuraPlayRootContent(
                 onCollapse = { activePlayer = ActiveFullScreenPlayer.NONE }
             )
         }
+
+        // Native GitHub Releases Update Dialog
+        UpdateDialog(
+            state = updateState,
+            onUpdateNow = { release -> viewModel.startUpdateDownload(release) },
+            onLater = { tag -> viewModel.dismissUpdateLater(tag) },
+            onOpenInstallPermission = {
+                runCatching {
+                    installPermissionLauncher.launch(viewModel.buildInstallPermissionIntent())
+                }
+            },
+            onInstallApk = { apkFile ->
+                runCatching {
+                    activityContext.startActivity(viewModel.buildInstallApkIntent(apkFile))
+                }
+            },
+            onDismiss = { viewModel.dismissUpdateDialog() }
+        )
     }
 }
 

@@ -103,4 +103,22 @@
     <string name="confirm">Confirm</string>
     <string name="save">Save</string>
     <string name="close">Close</string>
+
+    <string name="settings_updates">App Updates</string>
+    <string name="check_for_updates">Check for Updates</string>
+    <string name="checking_for_updates">Checking GitHub Releases…</string>
+    <string name="update_available_title">Update Available</string>
+    <string name="update_now">Update Now</string>
+    <string name="update_later">Later</string>
+    <string name="update_up_to_date">You are on the latest version</string>
+    <string name="update_repo_label">GitHub Repository (owner/repo)</string>
+    <string name="update_configure_repo">Configure GitHub Repo</string>
+    <string name="update_downloading">Downloading update…</string>
+    <string name="update_verifying">Verifying APK integrity &amp; signature…</string>
+    <string name="update_install_permission_title">Install Permission Needed</string>
+    <string name="update_install_permission_desc">Allow AuraPlay to install app updates in Android Settings, then tap Install Update.</string>
+    <string name="update_open_install_settings">Allow App Installs</string>
+    <string name="update_install_ready">Install Verified Update</string>
+    <string name="update_notif_channel_name">App Updates</string>
+    <string name="update_notif_channel_desc">Notifications when a new AuraPlay release is available on GitHub.</string>
 </resources>

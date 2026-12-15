@@ -1,0 +1,62 @@
+package com.example.updater
+
+import android.content.Context
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.example.data.prefs.UserPreferencesRepository
+import kotlinx.coroutines.flow.first
+import java.util.concurrent.TimeUnit
+
+class UpdateCheckWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun doWork(): Result {
+        val prefs = UserPreferencesRepository(applicationContext)
+        val settings = prefs.settingsFlow.first()
+        val repo = settings.githubRepo.trim()
+        if (repo.isBlank()) return Result.success()
+
+        val updater = GitHubReleaseUpdater(applicationContext)
+        val fetchResult = updater.fetchLatestRelease(repo)
+        prefs.setLastUpdateCheckMs(System.currentTimeMillis())
+
+        val release = fetchResult.getOrNull() ?: return Result.success()
+        if (!updater.isReleaseNewer(release)) return Result.success()
+
+        if (release.tagName != settings.dismissedUpdateTag &&
+            release.tagName != settings.lastNotifiedUpdateTag
+        ) {
+            UpdateNotificationManager.showUpdateAvailableNotification(applicationContext, release)
+            prefs.setLastNotifiedUpdateTag(release.tagName)
+        }
+        return Result.success()
+    }
+
+    companion object {
+        private const val UNIQUE_WORK_NAME = "auraplay_periodic_update_check"
+
+        fun scheduleEverySixHours(context: Context) {
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+
+            val request = PeriodicWorkRequestBuilder<UpdateCheckWorker>(6, TimeUnit.HOURS)
+                .setConstraints(constraints)
+                .build()
+
+            WorkManager.getInstance(context.applicationContext)
+                .enqueueUniquePeriodicWork(
+                    UNIQUE_WORK_NAME,
+                    ExistingPeriodicWorkPolicy.KEEP,
+                    request
+                )
+        }
+    }
+}

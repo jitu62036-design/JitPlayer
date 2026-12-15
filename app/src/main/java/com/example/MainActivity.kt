@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.example.ui.AuraPlayApp
+import com.example.updater.UpdateNotificationManager
 import com.example.viewmodel.AuraViewModel
 
 class MainActivity : ComponentActivity() {
@@ -19,6 +20,7 @@ class MainActivity : ComponentActivity() {
     private val viewModel: AuraViewModel by viewModels()
     private var isInPipMode by mutableStateOf(false)
     private var externalMediaUri by mutableStateOf<Uri?>(null)
+    private var triggerUpdateNow by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -30,7 +32,9 @@ class MainActivity : ComponentActivity() {
                 viewModel = viewModel,
                 isInPipMode = isInPipMode,
                 incomingExternalUri = externalMediaUri,
-                onExternalUriConsumed = { externalMediaUri = null }
+                onExternalUriConsumed = { externalMediaUri = null },
+                triggerUpdateNowFromNotification = triggerUpdateNow,
+                onUpdateTriggerConsumed = { triggerUpdateNow = false }
             )
         }
     }
@@ -50,6 +54,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(UpdateNotificationManager.EXTRA_TRIGGER_UPDATE_NOW, false) == true) {
+            triggerUpdateNow = true
+        }
         if (intent?.action == Intent.ACTION_VIEW) {
             intent.data?.let { uri ->
                 externalMediaUri = uri

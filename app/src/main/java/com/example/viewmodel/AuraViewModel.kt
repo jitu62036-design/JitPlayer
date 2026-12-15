@@ -29,8 +29,13 @@ import com.example.data.network.DlnaClient
 import com.example.data.network.SmbClientManager
 import com.example.data.prefs.UserSettings
 import com.example.player.CodecCapabilityInspector
+import com.example.updater.ApkVerificationResult
+import com.example.updater.GitHubReleaseInfo
+import com.example.updater.UpdateNotificationManager
+import com.example.updater.UpdateUiState
 import com.example.util.FormatUtils
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -65,7 +70,11 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = app.preferences
     private val scanner = app.mediaScanner
     private val vaultRepo = app.vaultRepository
+    private val updater = app.releaseUpdater
     val playbackController = app.playbackController
+
+    private val _updateState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
+    val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
 
     val settings: StateFlow<UserSettings> = prefs.settingsFlow.stateIn(
         scope = viewModelScope,
@@ -564,4 +573,161 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             prefs.updateAudioFx(fx.enabled, fx.presetName, fx.bassBoostStrength, fx.virtualizerStrength)
         }
     }
+
+    // Native GitHub Releases Automatic Updater
+    fun setGithubRepo(rawRepo: String): Boolean {
+        val clean = rawRepo.trim().removePrefix("https://github.com/").removeSuffix("/")
+        if (clean.isNotEmpty() && !updater.isValidRepoFormat(clean)) {
+            _snackbarMessages.tryEmit("Use owner/repo format (e.g. username/auraplay)")
+            return false
+        }
+        viewModelScope.launch {
+            prefs.setGithubRepo(clean)
+            _snackbarMessages.tryEmit(
+                if (clean.isEmpty()) "GitHub update repository cleared" else "Saved GitHub repo: $clean"
+            )
+        }
+        return true
+    }
+
+    fun checkForUpdates(manual: Boolean, autoDownloadIfAvailable: Boolean = false) {
+        viewModelScope.launch {
+            val currentSettings = prefs.settingsFlow.first()
+            val repo = currentSettings.githubRepo.trim()
+            if (repo.isBlank()) {
+                if (manual || autoDownloadIfAvailable) {
+                    _updateState.value = UpdateUiState.Error(
+                        message = "Configure your GitHub repository (owner/repo) in Settings -> App Updates to check for releases.",
+                        showDialog = manual || autoDownloadIfAvailable
+                    )
+                }
+                return@launch
+            }
+
+            _updateState.value = UpdateUiState.Checking
+            val result = updater.fetchLatestRelease(repo)
+            val now = System.currentTimeMillis()
+            prefs.setLastUpdateCheckMs(now)
+
+            result.onFailure { err ->
+                if (manual || autoDownloadIfAvailable) {
+                    _updateState.value = UpdateUiState.Error(
+                        message = err.message ?: "Unable to reach GitHub Releases API.",
+                        showDialog = true
+                    )
+                } else {
+                    _updateState.value = UpdateUiState.Idle
+                }
+            }.onSuccess { release ->
+                if (release == null || !updater.isReleaseNewer(release)) {
+                    _updateState.value = UpdateUiState.UpToDate(now)
+                    if (manual) {
+                        _snackbarMessages.tryEmit("You are already on the latest version")
+                    }
+                    return@onSuccess
+                }
+
+                // Respect "Later" choice for silent startup checks
+                if (!manual && !autoDownloadIfAvailable && release.tagName == currentSettings.dismissedUpdateTag) {
+                    _updateState.value = UpdateUiState.Available(release, showDialog = false)
+                    return@onSuccess
+                }
+
+                // Send notification if this is a brand-new release discovered on open
+                if (!manual && release.tagName != currentSettings.lastNotifiedUpdateTag) {
+                    UpdateNotificationManager.showUpdateAvailableNotification(getApplication(), release)
+                    prefs.setLastNotifiedUpdateTag(release.tagName)
+                }
+
+                if (autoDownloadIfAvailable) {
+                    startUpdateDownload(release)
+                } else {
+                    _updateState.value = UpdateUiState.Available(release, showDialog = true)
+                }
+            }
+        }
+    }
+
+    fun startUpdateDownload(release: GitHubReleaseInfo) {
+        UpdateNotificationManager.cancelNotification(getApplication())
+        viewModelScope.launch {
+            _updateState.value = UpdateUiState.Downloading(
+                release = release,
+                progress = 0f,
+                downloadedBytes = 0L,
+                totalBytes = release.apkSizeBytes
+            )
+
+            val downloadResult = updater.downloadApk(release) { downloaded, total ->
+                val fraction = if (total > 0L) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                _updateState.value = UpdateUiState.Downloading(
+                    release = release,
+                    progress = fraction,
+                    downloadedBytes = downloaded,
+                    totalBytes = total
+                )
+            }
+
+            downloadResult.onFailure { err ->
+                _updateState.value = UpdateUiState.Error(
+                    message = err.message ?: "Failed to download APK from GitHub Releases.",
+                    release = release,
+                    showDialog = true
+                )
+            }.onSuccess { apkFile ->
+                _updateState.value = UpdateUiState.Verifying(release)
+                val verification = withContext(Dispatchers.IO) {
+                    updater.verifyApk(apkFile, release.apkSizeBytes)
+                }
+                when (verification) {
+                    is ApkVerificationResult.Verified -> {
+                        val needsPerm = !updater.canRequestPackageInstalls()
+                        _updateState.value = UpdateUiState.ReadyToInstall(
+                            release = release,
+                            verifiedApk = verification,
+                            needsInstallPermission = needsPerm
+                        )
+                    }
+                    is ApkVerificationResult.Failed -> {
+                        _updateState.value = UpdateUiState.Error(
+                            message = verification.reason,
+                            release = if (verification.isSignatureMismatch) null else release,
+                            showDialog = true
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun dismissUpdateLater(tagName: String) {
+        UpdateNotificationManager.cancelNotification(getApplication())
+        viewModelScope.launch {
+            if (tagName.isNotBlank()) {
+                prefs.setDismissedUpdateTag(tagName)
+            }
+        }
+        val current = _updateState.value
+        if (current is UpdateUiState.Available) {
+            _updateState.value = current.copy(showDialog = false)
+        } else {
+            _updateState.value = UpdateUiState.Idle
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _updateState.value = UpdateUiState.Idle
+    }
+
+    fun refreshInstallPermissionState() {
+        val current = _updateState.value
+        if (current is UpdateUiState.ReadyToInstall) {
+            _updateState.value = current.copy(
+                needsInstallPermission = !updater.canRequestPackageInstalls()
+            )
+        }
+    }
+
+    fun buildInstallPermissionIntent() = updater.buildInstallPermissionIntent()
+    fun buildInstallApkIntent(apkFile: java.io.File) = updater.buildInstallApkIntent(apkFile)
 }

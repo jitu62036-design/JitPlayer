@@ -30,14 +30,21 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,13 +59,17 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.model.AccentPreset
 import com.example.data.model.AppLanguage
 import com.example.data.model.DecoderMode
 import com.example.data.model.ThemeMode
 import com.example.player.CodecCapabilityInspector
+import com.example.updater.UpdateUiState
 import com.example.viewmodel.AuraViewModel
+import java.text.DateFormat
+import java.util.Date
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -67,8 +78,10 @@ fun SettingsScreen(
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val codecs by viewModel.codecCapabilities.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     var showEqualizerSheet by remember { mutableStateOf(false) }
     var expandCodecs by remember { mutableStateOf(false) }
+    var showRepoDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
@@ -279,6 +292,69 @@ fun SettingsScreen(
             }
         }
 
+        // App Updates Section (GitHub Releases API + 6h WorkManager)
+        item {
+            SettingsCard(
+                icon = Icons.Default.SystemUpdate,
+                title = stringResource(R.string.settings_updates)
+            ) {
+                Text(
+                    text = "Installed version: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Text(
+                    text = if (settings.githubRepo.isNotBlank()) {
+                        "GitHub Repo: ${settings.githubRepo} • Auto-checks on launch & every 6 hours"
+                    } else {
+                        "Set your GitHub repository (owner/repo) to enable automatic GitHub Releases updates."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (settings.lastUpdateCheckMs > 0L) {
+                    val formattedTime = remember(settings.lastUpdateCheckMs) {
+                        DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                            .format(Date(settings.lastUpdateCheckMs))
+                    }
+                    Text(
+                        text = "Last checked: $formattedTime",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { viewModel.checkForUpdates(manual = true) },
+                        enabled = updateState !is UpdateUiState.Checking &&
+                            updateState !is UpdateUiState.Downloading &&
+                            updateState !is UpdateUiState.Verifying,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("settings_check_updates_button")
+                    ) {
+                        if (updateState is UpdateUiState.Checking) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.checking_for_updates))
+                        } else {
+                            Text(stringResource(R.string.check_for_updates))
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { showRepoDialog = true },
+                        modifier = Modifier.testTag("settings_configure_repo_button")
+                    ) {
+                        Text(if (settings.githubRepo.isBlank()) "Set Repo" else "Edit Repo")
+                    }
+                }
+            }
+        }
+
         // Hardware & Codec Compatibility Transparency Card
         item {
             SettingsCard(
@@ -301,6 +377,47 @@ fun SettingsScreen(
             audioEffects = viewModel.playbackController.audioEffects,
             onPersist = { viewModel.persistAudioFx() },
             onDismiss = { showEqualizerSheet = false }
+        )
+    }
+
+    if (showRepoDialog) {
+        var repoText by remember(settings.githubRepo) { mutableStateOf(settings.githubRepo) }
+        AlertDialog(
+            onDismissRequest = { showRepoDialog = false },
+            title = { Text(stringResource(R.string.update_configure_repo)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Enter the public GitHub repository hosting your Releases (for example: myname/auraplay).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = repoText,
+                        onValueChange = { repoText = it },
+                        singleLine = true,
+                        label = { Text(stringResource(R.string.update_repo_label)) },
+                        modifier = Modifier.testTag("github_repo_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (viewModel.setGithubRepo(repoText)) {
+                            showRepoDialog = false
+                        }
+                    },
+                    modifier = Modifier.testTag("save_github_repo_button")
+                ) {
+                    Text(stringResource(R.string.save))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRepoDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
         )
     }
 }
