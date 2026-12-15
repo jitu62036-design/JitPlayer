@@ -1,0 +1,106 @@
+<resources>
+    <string name="app_name">AuraPlay</string>
+    <string name="nav_videos">वीडियो</string>
+    <string name="nav_audio">ऑडियो</string>
+    <string name="nav_network">नेटवर्क</string>
+    <string name="nav_vault">निजी फ़ोल्डर</string>
+    <string name="nav_settings">सेटिंग्स</string>
+
+    <string name="search_media">मीडिया, फ़ोल्डर या कलाकार खोजें…</string>
+    <string name="tab_all">सभी</string>
+    <string name="tab_folders">फ़ोल्डर</string>
+    <string name="tab_recent">हाल ही में</string>
+    <string name="tab_favorites">पसंदीदा</string>
+    <string name="tab_playlists">प्लेलिस्ट</string>
+
+    <string name="sort_name">नाम</string>
+    <string name="sort_date">तारीख</string>
+    <string name="sort_size">आकार</string>
+    <string name="sort_duration">अवधि</string>
+
+    <string name="permission_title">स्थानीय मीडिया एक्सेस करें</string>
+    <string name="permission_desc">डिवाइस के वीडियो और संगीत को स्वतः स्कैन करने के लिए अनुमति दें, या बिना अनुमति के मैन्युअल रूप से फ़ाइल चुनें।</string>
+    <string name="grant_access">मीडिया अनुमति दें</string>
+    <string name="open_file_saf">फ़ाइल चुनें</string>
+    <string name="add_folder_saf">फ़ोल्डर जोड़ें</string>
+    <string name="rescan_library">फिर से स्कैन करें</string>
+
+    <string name="empty_videos_title">कोई वीडियो नहीं मिला</string>
+    <string name="empty_videos_desc">स्थानीय MP4, MKV, AVI, MOV, WebM, FLV या TS वीडियो चलाने के लिए फ़ाइल चुनें, या नेटवर्क टैब से URL स्ट्रीम करें।</string>
+    <string name="empty_audio_title">कोई ऑडियो ट्रैक नहीं मिला</string>
+    <string name="empty_audio_desc">MP3, FLAC, WAV, AAC, OGG या M4A चलाने के लिए फ़ाइल चुनें या ऑडियो अनुमति दें।</string>
+
+    <string name="decoder_mode">डिकोडर मोड</string>
+    <string name="decoder_hw">HW (हार्डवेयर)</string>
+    <string name="decoder_hw_plus">HW+ (हार्डवेयर प्लस)</string>
+    <string name="decoder_sw">SW (सॉफ़्टवेयर)</string>
+    <string name="playback_speed">प्लेबैक गति</string>
+    <string name="aspect_fit">फ़िट</string>
+    <string name="aspect_fill">भरें</string>
+    <string name="aspect_zoom">क्रॉप</string>
+    <string name="aspect_16_9">16:9</string>
+    <string name="aspect_4_3">4:3</string>
+    <string name="audio_tracks">ऑडियो ट्रैक</string>
+    <string name="subtitles">सबटाइटल</string>
+    <string name="subtitle_off">बंद</string>
+    <string name="load_external_subtitle">बाहरी सबटाइटल जोड़ें (.srt, .ass, .ssa, .vtt)</string>
+    <string name="subtitle_sync">सबटाइटल सिंक</string>
+    <string name="subtitle_style">सबटाइटल शैली</string>
+    <string name="subtitle_size">फ़ॉन्ट आकार</string>
+    <string name="subtitle_bg_opacity">पृष्ठभूमि पारदर्शिता</string>
+    <string name="pip_mode">पिक्चर-इन-पिक्चर</string>
+    <string name="background_play">बैकग्राउंड ऑडियो</string>
+    <string name="screen_locked">स्क्रीन लॉक है</string>
+    <string name="tap_to_unlock">अनलॉक करने के लिए लॉक आइकन टैप करें</string>
+
+    <string name="equalizer">इक्वलाइज़र</string>
+    <string name="bass_boost">बेस बूस्ट</string>
+    <string name="virtualizer">वर्चुअलाइज़र</string>
+    <string name="sleep_timer">स्लीप टाइमर</string>
+    <string name="sleep_timer_off">बंद</string>
+    <string name="create_playlist">नई प्लेलिस्ट</string>
+    <string name="add_to_playlist">प्लेलिस्ट में जोड़ें</string>
+    <string name="rename">नाम बदलें</string>
+    <string name="share">साझा करें</string>
+    <string name="delete">हटाएं</string>
+    <string name="move_to_vault">निजी फ़ोल्डर में ले जाएं</string>
+    <string name="remove_from_vault">वॉल्ट से बाहर निकालें</string>
+    <string name="favorite">पसंदीदा</string>
+
+    <string name="network_stream_title">डायरेक्ट नेटवर्क स्ट्रीम</string>
+    <string name="network_url_hint">http://, https://, .m3u8 (HLS), rtsp://</string>
+    <string name="play_stream">स्ट्रीम चलाएं</string>
+    <string name="smb_shares">SMB / LAN शेयर</string>
+    <string name="add_smb_server">SMB सर्वर जोड़ें</string>
+    <string name="dlna_servers">DLNA / UPnP डिवाइस</string>
+    <string name="scan_dlna">लोकल नेटवर्क स्कैन करें</string>
+
+    <string name="vault_title">निजी फ़ोल्डर</string>
+    <string name="vault_setup_pin">4–8 अंकों का पासकोड बनाएं</string>
+    <string name="vault_enter_pin">अनलॉक करने के लिए पासकोड दर्ज करें</string>
+    <string name="vault_unlock">अनलॉक करें</string>
+    <string name="vault_lock">वॉल्ट लॉक करें</string>
+    <string name="vault_import_media">वॉल्ट में मीडिया जोड़ें</string>
+    <string name="vault_wrong_pin">गलत पासकोड। पुनः प्रयास करें।</string>
+
+    <string name="settings_appearance">दिखावट</string>
+    <string name="theme_mode">थीम</string>
+    <string name="theme_amoled">AMOLED ब्लैक</string>
+    <string name="theme_dark">डार्क</string>
+    <string name="theme_light">लाइट</string>
+    <string name="accent_color">एक्सेंट रंग</string>
+    <string name="dynamic_color">डायनामिक सिस्टम रंग</string>
+    <string name="language">भाषा</string>
+    <string name="lang_system">सिस्टम डिफ़ॉल्ट</string>
+    <string name="lang_en">English</string>
+    <string name="lang_hi">हिन्दी</string>
+    <string name="settings_playback">प्लेबैक इंजन</string>
+    <string name="resume_playback">अंतिम स्थिति से जारी रखें</string>
+    <string name="background_playback_default">बैकग्राउंड में चलाना जारी रखें</string>
+    <string name="hardware_codecs_title">डिवाइस कोडेक और रिज़ॉल्यूशन क्षमता</string>
+    <string name="hardware_codecs_desc">इस डिवाइस द्वारा समर्थित हार्डवेयर और सॉफ़्टवेयर डिकोडर देखें।</string>
+    <string name="cancel">रद्द करें</string>
+    <string name="confirm">पुष्टि करें</string>
+    <string name="save">सहेजें</string>
+    <string name="close">बंद करें</string>
+</resources>
