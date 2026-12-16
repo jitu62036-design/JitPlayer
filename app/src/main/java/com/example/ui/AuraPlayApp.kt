@@ -11,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -45,6 +46,7 @@ import com.example.data.model.MediaItemModel
 import com.example.data.model.MediaType
 import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.UpdateDialog
+import com.example.ui.components.rememberSynchronizedArtworkPalette
 import com.example.ui.screens.AudioPlayerScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.SettingsScreen
@@ -120,8 +122,15 @@ private fun AuraPlayRootContent(
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
     val playbackState by viewModel.playbackController.uiState.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
     val favoriteUris by viewModel.favoriteUris.collectAsStateWithLifecycle()
+    val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+
+    val artworkPalette = rememberSynchronizedArtworkPalette(
+        item = playbackState.currentItem,
+        dynamicArtworkColorsEnabled = settings.dynamicArtworkColors
+    )
 
     var activePlayer by remember { mutableStateOf(ActiveFullScreenPlayer.NONE) }
     var hasMediaPermission by remember { mutableStateOf(checkMediaPermissions(activityContext)) }
@@ -267,6 +276,7 @@ private fun AuraPlayRootContent(
                 ) {
                     MiniPlayerBar(
                         playbackState = playbackState,
+                        palette = artworkPalette,
                         onExpand = {
                             activePlayer = if (
                                 playbackState.currentItem?.mediaType == MediaType.VIDEO &&
@@ -359,17 +369,34 @@ private fun AuraPlayRootContent(
             )
         }
 
-        // Full-Screen Audio Player Overlay
+        // Dedicated Full-Screen Audio Player Page (100% opaque, smooth slide open/minimize)
         AnimatedVisibility(
             visible = activePlayer == ActiveFullScreenPlayer.AUDIO && !isInPipMode,
-            enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut()
+            enter = slideInVertically(
+                animationSpec = tween(durationMillis = 300),
+                initialOffsetY = { it }
+            ) + fadeIn(animationSpec = tween(durationMillis = 200)),
+            exit = slideOutVertically(
+                animationSpec = tween(durationMillis = 260),
+                targetOffsetY = { it }
+            ) + fadeOut(animationSpec = tween(durationMillis = 180))
         ) {
             val currentItem = playbackState.currentItem
             AudioPlayerScreen(
                 controller = viewModel.playbackController,
+                palette = artworkPalette,
                 isFavorite = currentItem?.uri in favoriteUris,
+                playlists = playlists,
                 onToggleFavorite = { currentItem?.let { viewModel.toggleFavorite(it) } },
+                onAddToPlaylist = { playlistId, media -> viewModel.addItemToPlaylist(playlistId, media) },
+                onCreatePlaylist = { name -> viewModel.createPlaylist(name) },
+                onShareMedia = { item ->
+                    runCatching {
+                        activityContext.startActivity(
+                            Intent.createChooser(viewModel.createShareIntent(item), item.title)
+                        )
+                    }
+                },
                 onPersistAudioFx = { viewModel.persistAudioFx() },
                 onSwitchToVideo = {
                     viewModel.playbackController.setBackgroundAudioMode(false)

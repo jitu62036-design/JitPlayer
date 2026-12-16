@@ -1,8 +1,7 @@
 package com.example.ui.components
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,39 +29,29 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.RepeatModeState
 import com.example.player.PlaybackUiState
-import com.example.util.ArtworkPaletteExtractor
-import com.example.util.MediaThumbnailFetcher
-import com.example.util.MediaThumbnailRequest
-import com.example.util.MiniPlayerPalette
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import com.example.util.ArtworkColorPalette
 
 /**
- * Persistent bottom mini player whose surface gradient, accent progress bar, and control highlights
- * dynamically adapt to the active media's album artwork or video preview frame while preserving
- * WCAG readability and clean Android system navigation bar insets.
+ * Persistent bottom mini player synchronized with the full-screen audio player's animated
+ * [ArtworkColorPalette], adapting its surface gradient, accent progress bar, and playback
+ * control highlights smoothly whenever the active song changes.
  */
 @Composable
 fun MiniPlayerBar(
     playbackState: PlaybackUiState,
+    palette: ArtworkColorPalette,
     onExpand: () -> Unit,
     onToggleRepeat: () -> Unit,
     onPrevious: () -> Unit,
@@ -71,65 +60,6 @@ fun MiniPlayerBar(
     modifier: Modifier = Modifier
 ) {
     val item = playbackState.currentItem ?: return
-    val context = LocalContext.current
-
-    val paletteKey = "${item.uri}|${item.albumArtUri.orEmpty()}"
-    var targetPalette by remember(paletteKey) {
-        mutableStateOf(ArtworkPaletteExtractor.getCached(paletteKey) ?: MiniPlayerPalette.Default)
-    }
-
-    LaunchedEffect(paletteKey) {
-        val cached = ArtworkPaletteExtractor.getCached(paletteKey)
-        if (cached != null) {
-            targetPalette = cached
-            return@LaunchedEffect
-        }
-        val extracted = withContext(Dispatchers.Default) {
-            val bitmap = MediaThumbnailFetcher.loadThumbnailBitmap(
-                context = context,
-                request = MediaThumbnailRequest(
-                    uri = item.uri,
-                    mediaType = item.mediaType,
-                    albumArtUri = item.albumArtUri,
-                    widthPx = 128,
-                    heightPx = 128
-                )
-            )
-            if (bitmap != null) {
-                ArtworkPaletteExtractor.extractFromBitmap(bitmap)
-            } else {
-                MiniPlayerPalette.Default
-            }
-        }
-        ArtworkPaletteExtractor.putCached(paletteKey, extracted)
-        targetPalette = extracted
-    }
-
-    val containerStart by animateColorAsState(
-        targetValue = targetPalette.containerColor,
-        animationSpec = tween(durationMillis = 360),
-        label = "mini_bg_start"
-    )
-    val containerEnd by animateColorAsState(
-        targetValue = targetPalette.containerEndColor,
-        animationSpec = tween(durationMillis = 360),
-        label = "mini_bg_end"
-    )
-    val accentColor by animateColorAsState(
-        targetValue = targetPalette.accentColor,
-        animationSpec = tween(durationMillis = 360),
-        label = "mini_accent"
-    )
-    val contentColor by animateColorAsState(
-        targetValue = targetPalette.contentColor,
-        animationSpec = tween(durationMillis = 360),
-        label = "mini_content"
-    )
-    val secondaryColor by animateColorAsState(
-        targetValue = targetPalette.secondaryContentColor,
-        animationSpec = tween(durationMillis = 360),
-        label = "mini_secondary"
-    )
 
     val progress = if (playbackState.durationMs > 0L) {
         (playbackState.positionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f)
@@ -138,7 +68,7 @@ fun MiniPlayerBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.background.copy(alpha = 0.94f))
+            .background(MaterialTheme.colorScheme.background.copy(alpha = 0.96f))
             .navigationBarsPadding()
             .padding(horizontal = 10.dp, vertical = 6.dp)
     ) {
@@ -149,7 +79,16 @@ fun MiniPlayerBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
-                .background(Brush.horizontalGradient(listOf(containerStart, containerEnd)))
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(palette.containerColor, palette.containerEndColor)
+                    )
+                )
+                .border(
+                    width = 0.75.dp,
+                    color = palette.accentColor.copy(alpha = 0.22f),
+                    shape = RoundedCornerShape(18.dp)
+                )
                 .testTag("mini_player_bar")
                 .clickable(onClick = onExpand)
         ) {
@@ -167,6 +106,7 @@ fun MiniPlayerBar(
                         requestWidthPx = 160,
                         requestHeightPx = 160,
                         fallbackIconSize = 20.dp,
+                        useDefaultArtworkImageFallback = true,
                         modifier = Modifier.size(46.dp)
                     )
 
@@ -181,7 +121,7 @@ fun MiniPlayerBar(
                             text = item.title,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = contentColor,
+                            color = palette.contentColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -190,7 +130,7 @@ fun MiniPlayerBar(
                                 item.folderName.ifBlank { item.displayName }
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = secondaryColor,
+                            color = palette.secondaryContentColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -215,7 +155,7 @@ fun MiniPlayerBar(
                                 Icons.Rounded.Repeat
                             },
                             contentDescription = "Repeat",
-                            tint = if (repeatActive) accentColor else contentColor.copy(alpha = 0.68f),
+                            tint = if (repeatActive) palette.accentColor else palette.contentColor.copy(alpha = 0.68f),
                             modifier = Modifier.size(19.dp)
                         )
                     }
@@ -232,7 +172,7 @@ fun MiniPlayerBar(
                         Icon(
                             imageVector = Icons.Rounded.SkipPrevious,
                             contentDescription = "Previous",
-                            tint = contentColor,
+                            tint = palette.contentColor,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -243,7 +183,12 @@ fun MiniPlayerBar(
                             .padding(horizontal = 2.dp)
                             .size(40.dp)
                             .clip(CircleShape)
-                            .background(accentColor.copy(alpha = 0.24f))
+                            .background(palette.accentColor.copy(alpha = 0.24f))
+                            .border(
+                                width = 1.dp,
+                                color = palette.accentColor.copy(alpha = 0.62f),
+                                shape = CircleShape
+                            )
                             .testTag("mini_play_pause")
                             .clickable(onClick = onTogglePlay),
                         contentAlignment = Alignment.Center
@@ -251,7 +196,7 @@ fun MiniPlayerBar(
                         Icon(
                             imageVector = if (playbackState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
-                            tint = contentColor,
+                            tint = palette.contentColor,
                             modifier = Modifier.size(24.dp)
                         )
                     }
@@ -268,7 +213,7 @@ fun MiniPlayerBar(
                         Icon(
                             imageVector = Icons.Rounded.SkipNext,
                             contentDescription = "Next",
-                            tint = contentColor,
+                            tint = palette.contentColor,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -280,8 +225,8 @@ fun MiniPlayerBar(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(3.dp),
-                    color = accentColor,
-                    trackColor = contentColor.copy(alpha = 0.14f),
+                    color = palette.accentColor,
+                    trackColor = palette.contentColor.copy(alpha = 0.14f),
                     strokeCap = StrokeCap.Round
                 )
             }

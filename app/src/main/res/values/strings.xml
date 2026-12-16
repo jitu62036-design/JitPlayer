@@ -121,6 +121,12 @@
     <string name="update_install_permission_desc">Allow JitPlay to install app updates in Android Settings, then tap Install Update.</string>
     <string name="update_open_install_settings">Allow App Installs</string>
     <string name="update_install_ready">Install Verified Update</string>
+    <string name="dynamic_artwork_colors">Dynamic Artwork Colors</string>
+    <string name="dynamic_artwork_colors_desc">Match the audio player and mini player theme to the current song\'s album artwork</string>
+    <string name="shuffle">Shuffle</string>
+    <string name="song_details">Song Details</string>
+    <string name="settings_about">About JitPlay</string>
+    <string name="installed_version_label">Version</string>
     <string name="update_notif_channel_name">JitPlay App Updates</string>
     <string name="update_notif_channel_desc">Notifications when a new JitPlay release is available on GitHub.</string>
 </resources>

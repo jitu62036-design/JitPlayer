@@ -26,6 +26,7 @@ data class UserSettings(
     val themeMode: ThemeMode = ThemeMode.AMOLED,
     val accentPreset: AccentPreset = AccentPreset.CYAN,
     val useDynamicColor: Boolean = false,
+    val dynamicArtworkColors: Boolean = true,
     val language: AppLanguage = AppLanguage.SYSTEM,
     val defaultDecoder: DecoderMode = DecoderMode.HW_PLUS,
     val resumePlayback: Boolean = true,
@@ -48,6 +49,7 @@ class UserPreferencesRepository(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val ACCENT_PRESET = stringPreferencesKey("accent_preset")
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
+        val DYNAMIC_ARTWORK_COLORS = booleanPreferencesKey("dynamic_artwork_colors")
         val LANGUAGE = stringPreferencesKey("language")
         val DECODER_MODE = stringPreferencesKey("decoder_mode")
         val RESUME_PLAYBACK = booleanPreferencesKey("resume_playback")
@@ -76,6 +78,7 @@ class UserPreferencesRepository(private val context: Context) {
             accentPreset = runCatching { AccentPreset.valueOf(prefs[Keys.ACCENT_PRESET] ?: AccentPreset.CYAN.name) }
                 .getOrDefault(AccentPreset.CYAN),
             useDynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: false,
+            dynamicArtworkColors = prefs[Keys.DYNAMIC_ARTWORK_COLORS] ?: true,
             language = runCatching { AppLanguage.valueOf(prefs[Keys.LANGUAGE] ?: AppLanguage.SYSTEM.name) }
                 .getOrDefault(AppLanguage.SYSTEM),
             defaultDecoder = runCatching { DecoderMode.valueOf(prefs[Keys.DECODER_MODE] ?: DecoderMode.HW_PLUS.name) }
@@ -113,6 +116,10 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setUseDynamicColor(enabled: Boolean) {
         context.auraDataStore.edit { it[Keys.DYNAMIC_COLOR] = enabled }
+    }
+
+    suspend fun setDynamicArtworkColors(enabled: Boolean) {
+        context.auraDataStore.edit { it[Keys.DYNAMIC_ARTWORK_COLORS] = enabled }
     }
 
     suspend fun setLanguage(language: AppLanguage) {

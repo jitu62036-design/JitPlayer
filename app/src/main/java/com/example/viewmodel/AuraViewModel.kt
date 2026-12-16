@@ -350,6 +350,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     fun setThemeMode(mode: ThemeMode) = viewModelScope.launch { prefs.setThemeMode(mode) }
     fun setAccentPreset(preset: AccentPreset) = viewModelScope.launch { prefs.setAccentPreset(preset) }
     fun setUseDynamicColor(enabled: Boolean) = viewModelScope.launch { prefs.setUseDynamicColor(enabled) }
+    fun setDynamicArtworkColors(enabled: Boolean) = viewModelScope.launch { prefs.setDynamicArtworkColors(enabled) }
     fun setLanguage(lang: AppLanguage) = viewModelScope.launch { prefs.setLanguage(lang) }
     fun setDefaultDecoder(mode: DecoderMode) {
         viewModelScope.launch { prefs.setDefaultDecoder(mode) }

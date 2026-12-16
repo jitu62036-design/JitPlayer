@@ -137,9 +137,9 @@ class PlaybackStabilityTest {
     }
 
     @Test
-    fun appVersionAndPackageIdentityRemainUnchanged() {
-        assertEquals(2, BuildConfig.VERSION_CODE)
-        assertEquals("1.1", BuildConfig.VERSION_NAME)
+    fun appVersionAndPackageIdentityRemainConsistent() {
+        assertEquals(3, BuildConfig.VERSION_CODE)
+        assertEquals("1.2", BuildConfig.VERSION_NAME)
         assertEquals("com.aistudio.auraplay.vqkrmx", BuildConfig.APPLICATION_ID)
     }
 

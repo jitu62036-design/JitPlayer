@@ -2,10 +2,12 @@ package com.example.updater
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import androidx.core.content.pm.PackageInfoCompat
 import com.example.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -17,6 +19,11 @@ import java.io.File
 import java.io.IOException
 import java.net.URI
 import java.util.concurrent.TimeUnit
+
+data class InstalledAppVersion(
+    val versionName: String,
+    val versionCode: Long
+)
 
 data class ResolvedReleaseCheck(
     val repositorySlug: String,
@@ -212,17 +219,22 @@ class GitHubReleaseUpdater(private val context: Context) {
         )
     }
 
+    fun installedAppVersion(): InstalledAppVersion = getInstalledAppVersion(context)
+
     fun isReleaseNewer(
         release: GitHubReleaseInfo,
-        installedVersionCode: Int = BuildConfig.VERSION_CODE,
-        installedVersionName: String = BuildConfig.VERSION_NAME,
+        installedVersionCode: Int? = null,
+        installedVersionName: String? = null,
         installedBuildRunNumber: Long = BuildConfig.GITHUB_BUILD_RUN_NUMBER
-    ): Boolean = evaluateReleaseNewer(
-        release = release,
-        installedVersionCode = installedVersionCode,
-        installedVersionName = installedVersionName,
-        installedBuildRunNumber = installedBuildRunNumber
-    )
+    ): Boolean {
+        val installed = installedAppVersion()
+        return evaluateReleaseNewer(
+            release = release,
+            installedVersionCode = installedVersionCode ?: installed.versionCode.toInt(),
+            installedVersionName = installedVersionName ?: installed.versionName,
+            installedBuildRunNumber = installedBuildRunNumber
+        )
+    }
 
     suspend fun downloadApk(
         release: GitHubReleaseInfo,
@@ -254,7 +266,7 @@ class GitHubReleaseUpdater(private val context: Context) {
 
             val request = Request.Builder()
                 .url(release.apkDownloadUrl)
-                .header("User-Agent", "JitPlay-Android/${BuildConfig.VERSION_NAME}")
+                .header("User-Agent", "JitPlay-Android/${installedAppVersion().versionName}")
                 .get()
                 .build()
 
@@ -348,12 +360,35 @@ class GitHubReleaseUpdater(private val context: Context) {
             .url(url)
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28")
-            .header("User-Agent", "JitPlay-Android/${BuildConfig.VERSION_NAME}")
+            .header("User-Agent", "JitPlay-Android/${installedAppVersion().versionName}")
             .get()
             .build()
     }
 
     companion object {
+        fun getInstalledAppVersion(context: Context): InstalledAppVersion {
+            return runCatching {
+                val pm = context.packageManager
+                val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getPackageInfo(
+                        context.packageName,
+                        PackageManager.PackageInfoFlags.of(0L)
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageInfo(context.packageName, 0)
+                }
+                val vName = pkgInfo.versionName?.takeIf { it.isNotBlank() } ?: BuildConfig.VERSION_NAME
+                val vCode = PackageInfoCompat.getLongVersionCode(pkgInfo)
+                    .takeIf { it > 0L } ?: BuildConfig.VERSION_CODE.toLong()
+                InstalledAppVersion(versionName = vName, versionCode = vCode)
+            }.getOrElse {
+                InstalledAppVersion(
+                    versionName = BuildConfig.VERSION_NAME,
+                    versionCode = BuildConfig.VERSION_CODE.toLong()
+                )
+            }
+        }
         private val REPO_PATTERN = Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
         private val ALLOWED_DOWNLOAD_HOSTS = setOf(
             "github.com",

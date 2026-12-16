@@ -121,6 +121,12 @@
     <string name="update_install_permission_desc">एंड्रॉइड सेटिंग्स में JitPlay को अपडेट इंस्टॉल करने की अनुमति दें, फिर इंस्टॉल पर टैप करें।</string>
     <string name="update_open_install_settings">इंस्टॉल अनुमति दें</string>
     <string name="update_install_ready">सत्यापित अपडेट इंस्टॉल करें</string>
+    <string name="dynamic_artwork_colors">डायनामिक आर्टवर्क रंग</string>
+    <string name="dynamic_artwork_colors_desc">ऑडियो प्लेयर और मिनी प्लेयर की थीम को एल्बम आर्टवर्क के अनुसार बदलें</string>
+    <string name="shuffle">शफ़ल</string>
+    <string name="song_details">गाने का विवरण</string>
+    <string name="settings_about">JitPlay के बारे में</string>
+    <string name="installed_version_label">संस्करण</string>
     <string name="update_notif_channel_name">JitPlay ऐप अपडेट</string>
     <string name="update_notif_channel_desc">GitHub पर नया JitPlay संस्करण उपलब्ध होने पर सूचना।</string>
 </resources>

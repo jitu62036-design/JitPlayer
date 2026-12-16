@@ -10,39 +10,44 @@ import org.junit.Test
 class UpdateCheckerTest {
 
     @Test
-    fun permanentGitHubOwnerAndAppIdentityArePreserved() {
+    fun permanentGitHubOwnerAndAppIdentityArePreservedForV1_2() {
         assertEquals("jitu62036-design", BuildConfig.UPDATE_GITHUB_OWNER)
         assertEquals("com.aistudio.auraplay.vqkrmx", BuildConfig.APPLICATION_ID)
-        assertEquals(2, BuildConfig.VERSION_CODE)
-        assertEquals("1.1", BuildConfig.VERSION_NAME)
+        assertEquals(3, BuildConfig.VERSION_CODE)
+        assertEquals("1.2", BuildConfig.VERSION_NAME)
+        assertEquals("v1.2", BuildConfig.RELEASE_TAG)
     }
 
     @Test
     fun semverAndGitHubActionsBuildTagsEvaluateNewerAccurately() {
-        val semverNewer = releaseWith(tag = "v1.2.0")
-        val semverSame = releaseWith(tag = "v1.1.0")
-        val semverOlder = releaseWith(tag = "v1.0.9")
+        val releaseV1_2 = releaseWith(tag = "v1.2")
+        val releaseV1_3 = releaseWith(tag = "v1.3")
+        val releaseV1_1 = releaseWith(tag = "v1.1")
 
-        assertTrue(GitHubReleaseUpdater.evaluateReleaseNewer(semverNewer, installedVersionCode = 2, installedVersionName = "1.1"))
-        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(semverSame, installedVersionCode = 2, installedVersionName = "1.1"))
-        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(semverOlder, installedVersionCode = 2, installedVersionName = "1.1"))
+        // Users on 1.1 (versionCode 2) must detect v1.2 as a newer official release
+        assertTrue(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_2, installedVersionCode = 2, installedVersionName = "1.1"))
+
+        // Users already on 1.2 (versionCode 3) must see v1.2 and v1.1 as up-to-date, and v1.3 as newer
+        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_2, installedVersionCode = 3, installedVersionName = "1.2"))
+        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_1, installedVersionCode = 3, installedVersionName = "1.2"))
+        assertTrue(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_3, installedVersionCode = 3, installedVersionName = "1.2"))
 
         val actionsRun6 = releaseWith(tag = "debug-apk-build-6-1")
         val actionsRun5 = releaseWith(tag = "debug-apk-build-5-1")
-        assertTrue(GitHubReleaseUpdater.evaluateReleaseNewer(actionsRun6, installedVersionCode = 2, installedVersionName = "1.1", installedBuildRunNumber = 5L))
-        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(actionsRun5, installedVersionCode = 2, installedVersionName = "1.1", installedBuildRunNumber = 5L))
+        assertTrue(GitHubReleaseUpdater.evaluateReleaseNewer(actionsRun6, installedVersionCode = 3, installedVersionName = "1.2", installedBuildRunNumber = 5L))
+        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(actionsRun5, installedVersionCode = 3, installedVersionName = "1.2", installedBuildRunNumber = 5L))
 
-        val explicitCodeNewer = releaseWith(tag = "release-next", notes = "Bug fixes\nversionCode: 3")
-        val explicitCodeSame = releaseWith(tag = "release-same", notes = "versionCode: 2")
-        assertTrue(GitHubReleaseUpdater.evaluateReleaseNewer(explicitCodeNewer, installedVersionCode = 2, installedVersionName = "1.1"))
-        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(explicitCodeSame, installedVersionCode = 2, installedVersionName = "1.1"))
+        val explicitCodeNewer = releaseWith(tag = "release-next", notes = "Bug fixes\nversionCode: 4")
+        val explicitCodeSame = releaseWith(tag = "release-same", notes = "versionCode: 3")
+        assertTrue(GitHubReleaseUpdater.evaluateReleaseNewer(explicitCodeNewer, installedVersionCode = 3, installedVersionName = "1.2"))
+        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(explicitCodeSame, installedVersionCode = 3, installedVersionName = "1.2"))
     }
 
     @Test
     fun releaseDownloadUrlsStrictlyEnforceHttpsGitHubHosts() {
         assertTrue(
             GitHubReleaseUpdater.isTrustedReleaseUrl(
-                "https://github.com/jitu62036-design/jitplay/releases/download/v1.2/jitplay-debug-build-5.apk"
+                "https://github.com/jitu62036-design/jitplay/releases/download/v1.2/jitplay-v1.2.apk"
             )
         )
         assertTrue(

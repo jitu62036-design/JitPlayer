@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -10,7 +11,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,17 +23,19 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.R
 import com.example.data.model.MediaItemModel
 import com.example.data.model.MediaType
 import com.example.util.MediaThumbnailRequest
 
 /**
  * Renders a rounded local video preview frame or embedded audio album artwork via Coil,
- * falling back cleanly to a minimal default video or music icon only when artwork is unavailable.
+ * falling back cleanly to a minimal default icon or bundled default music artwork when unavailable.
  */
 @Composable
 fun MediaThumbnail(
@@ -43,6 +45,8 @@ fun MediaThumbnail(
     requestWidthPx: Int = if (item.mediaType == MediaType.VIDEO) 320 else 220,
     requestHeightPx: Int = if (item.mediaType == MediaType.VIDEO) 180 else 220,
     fallbackIconSize: Dp = 24.dp,
+    contentScale: ContentScale = ContentScale.Crop,
+    useDefaultArtworkImageFallback: Boolean = false,
     overlayContent: @Composable BoxScope.() -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -79,22 +83,31 @@ fun MediaThumbnail(
         contentAlignment = Alignment.Center
     ) {
         if (!loadedSuccessfully) {
-            Icon(
-                imageVector = if (item.mediaType == MediaType.VIDEO) {
-                    Icons.Rounded.PlayArrow
-                } else {
-                    Icons.Rounded.MusicNote
-                },
-                contentDescription = null,
-                tint = Color(0xFF6B7B9C),
-                modifier = Modifier.size(fallbackIconSize)
-            )
+            if (useDefaultArtworkImageFallback) {
+                Image(
+                    painter = painterResource(R.drawable.img_default_audio_art_1797374224652),
+                    contentDescription = "Default music artwork",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(
+                    imageVector = if (item.mediaType == MediaType.VIDEO) {
+                        Icons.Rounded.PlayArrow
+                    } else {
+                        Icons.Rounded.MusicNote
+                    },
+                    contentDescription = null,
+                    tint = Color(0xFF6B7B9C),
+                    modifier = Modifier.size(fallbackIconSize)
+                )
+            }
         }
 
         AsyncImage(
             model = model,
             contentDescription = item.title,
-            contentScale = ContentScale.Crop,
+            contentScale = contentScale,
             onSuccess = { loadedSuccessfully = true },
             onError = { loadedSuccessfully = false },
             modifier = Modifier.fillMaxSize()

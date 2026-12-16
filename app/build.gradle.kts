@@ -16,14 +16,15 @@ android {
     applicationId = "com.aistudio.auraplay.vqkrmx"
     minSdk = 24
     targetSdk = 36
-    versionCode = 2
-    versionName = "1.1"
+    versionCode = 3
+    versionName = "1.2"
 
     val updateGithubOwner = "jitu62036-design"
     val updateGithubRepo = (System.getenv("GITHUB_REPOSITORY") ?: "").trim()
     val githubBuildRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toLongOrNull() ?: 0L
     buildConfigField("String", "UPDATE_GITHUB_OWNER", "\"$updateGithubOwner\"")
     buildConfigField("String", "UPDATE_GITHUB_REPO", "\"$updateGithubRepo\"")
+    buildConfigField("String", "RELEASE_TAG", "\"v$versionName\"")
     buildConfigField("long", "GITHUB_BUILD_RUN_NUMBER", "${githubBuildRunNumber}L")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

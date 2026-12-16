@@ -58,6 +58,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -72,6 +73,7 @@ import com.example.data.model.DecoderMode
 import com.example.data.model.ThemeMode
 import com.example.player.CodecCapabilityInspector
 import com.example.ui.theme.JitPlayBlue
+import com.example.updater.GitHubReleaseUpdater
 import com.example.updater.UpdateUiState
 import com.example.viewmodel.AuraViewModel
 import java.text.DateFormat
@@ -84,6 +86,10 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenPrivateFolder: () -> Unit
 ) {
+    val context = LocalContext.current
+    val installedVersion = remember(context) {
+        GitHubReleaseUpdater.getInstalledAppVersion(context)
+    }
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val codecs by viewModel.codecCapabilities.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
@@ -125,7 +131,7 @@ fun SettingsScreen(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "${stringResource(R.string.app_name)} v${BuildConfig.VERSION_NAME}",
+                    text = "${stringResource(R.string.app_name)} v${installedVersion.versionName}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -214,6 +220,32 @@ fun SettingsScreen(
                                 modifier = Modifier.testTag("theme_chip_${mode.name.lowercase()}")
                             )
                         }
+                    }
+
+                    HorizontalDivider()
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.dynamic_artwork_colors),
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+                            Text(
+                                text = stringResource(R.string.dynamic_artwork_colors_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Switch(
+                            checked = settings.dynamicArtworkColors,
+                            onCheckedChange = { viewModel.setDynamicArtworkColors(it) },
+                            modifier = Modifier.testTag("dynamic_artwork_colors_switch")
+                        )
                     }
 
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -427,7 +459,7 @@ fun SettingsScreen(
                     title = stringResource(R.string.settings_updates)
                 ) {
                     Text(
-                        text = "${stringResource(R.string.app_name)} v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                        text = "${stringResource(R.string.app_name)} v${installedVersion.versionName} (Build ${installedVersion.versionCode})",
                         style = MaterialTheme.typography.titleSmall
                     )
                     Text(
@@ -487,6 +519,47 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                }
+            }
+
+            // About JitPlay Section (displays actual installed Android version dynamically)
+            item {
+                SettingsCard(
+                    icon = Icons.Default.Info,
+                    title = stringResource(R.string.settings_about)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.ic_jitplay_icon),
+                            contentDescription = stringResource(R.string.app_name),
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.app_name),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${stringResource(R.string.installed_version_label)} ${installedVersion.versionName} (Build ${installedVersion.versionCode})",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("about_installed_version")
+                            )
+                            Text(
+                                text = "GitHub Release Channel: ${BuildConfig.UPDATE_GITHUB_OWNER} • ${BuildConfig.RELEASE_TAG}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
