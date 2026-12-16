@@ -32,10 +32,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MusicNote
@@ -108,9 +106,9 @@ fun LibraryScreen(
     viewModel: AuraViewModel,
     currentlyPlayingUri: String?,
     hasMediaPermission: Boolean,
+    permissionDenied: Boolean,
     onRequestMediaPermission: () -> Unit,
-    onOpenFilePicker: () -> Unit,
-    onOpenFolderPicker: () -> Unit,
+    onOpenAppSettings: () -> Unit,
     onOpenSettings: () -> Unit,
     onPlayMedia: (MediaItemModel, List<MediaItemModel>, Boolean) -> Unit,
     onShareMedia: (MediaItemModel) -> Unit
@@ -282,22 +280,6 @@ fun LibraryScreen(
                     }
                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                     DropdownMenuItem(
-                        text = { Text(stringResource(R.string.open_file_saf)) },
-                        leadingIcon = { Icon(Icons.Rounded.FileOpen, contentDescription = null) },
-                        onClick = {
-                            showSortMenu = false
-                            onOpenFilePicker()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.add_folder_saf)) },
-                        leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, contentDescription = null) },
-                        onClick = {
-                            showSortMenu = false
-                            onOpenFolderPicker()
-                        }
-                    )
-                    DropdownMenuItem(
                         text = { Text(stringResource(R.string.rescan_library)) },
                         leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
                         onClick = {
@@ -395,11 +377,14 @@ fun LibraryScreen(
                         ) {
                             Text(stringResource(R.string.grant_access), style = MaterialTheme.typography.labelLarge)
                         }
-                        OutlinedButton(
-                            onClick = onOpenFilePicker,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                        ) {
-                            Text(stringResource(R.string.open_file_saf), style = MaterialTheme.typography.labelLarge)
+                        if (permissionDenied) {
+                            OutlinedButton(
+                                onClick = onOpenAppSettings,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.testTag("open_app_settings_button")
+                            ) {
+                                Text(stringResource(R.string.open_app_settings), style = MaterialTheme.typography.labelLarge)
+                            }
                         }
                     }
                 }
@@ -446,9 +431,7 @@ fun LibraryScreen(
                         EmptyTabState(
                             icon = Icons.Rounded.MusicNote,
                             title = "Empty Playlist",
-                            desc = "Open the options menu on any video or song and tap \"Add to Playlist\".",
-                            actionLabel = stringResource(R.string.open_file_saf),
-                            onAction = onOpenFilePicker
+                            desc = "Open the options menu on any video or song and tap \"Add to Playlist\"."
                         )
                     } else {
                         LazyColumn(
@@ -477,9 +460,7 @@ fun LibraryScreen(
                         EmptyTabState(
                             icon = Icons.Rounded.Favorite,
                             title = "No Favorites Yet",
-                            desc = "Mark any video or song as a favorite from its menu or the player screen.",
-                            actionLabel = stringResource(R.string.open_file_saf),
-                            onAction = onOpenFilePicker
+                            desc = "Mark any video or song as a favorite from its menu or the player screen."
                         )
                     } else {
                         CompactMediaList(
@@ -501,9 +482,7 @@ fun LibraryScreen(
                         EmptyTabState(
                             icon = Icons.Rounded.History,
                             title = "No Recently Played Media",
-                            desc = "Videos and songs you play will appear here for quick resume.",
-                            actionLabel = stringResource(R.string.open_file_saf),
-                            onAction = onOpenFilePicker
+                            desc = "Videos and songs you play will appear here for quick resume."
                         )
                     } else {
                         CompactMediaList(
@@ -533,9 +512,25 @@ fun LibraryScreen(
                             EmptyTabState(
                                 icon = Icons.Rounded.VideoLibrary,
                                 title = stringResource(R.string.empty_videos_title),
-                                desc = stringResource(R.string.empty_videos_desc),
-                                actionLabel = stringResource(R.string.open_file_saf),
-                                onAction = onOpenFilePicker
+                                desc = if (hasMediaPermission) {
+                                    stringResource(R.string.empty_videos_granted_desc)
+                                } else {
+                                    stringResource(R.string.empty_videos_desc)
+                                },
+                                actionLabel = if (!hasMediaPermission) {
+                                    stringResource(R.string.grant_access)
+                                } else {
+                                    stringResource(R.string.rescan_library)
+                                },
+                                onAction = if (!hasMediaPermission) {
+                                    onRequestMediaPermission
+                                } else {
+                                    { viewModel.refreshLibrary() }
+                                },
+                                secondaryActionLabel = if (!hasMediaPermission && permissionDenied) {
+                                    stringResource(R.string.open_app_settings)
+                                } else null,
+                                onSecondaryAction = if (!hasMediaPermission && permissionDenied) onOpenAppSettings else null
                             )
                         } else {
                             CompactMediaList(
@@ -557,9 +552,25 @@ fun LibraryScreen(
                             EmptyTabState(
                                 icon = Icons.Rounded.MusicNote,
                                 title = stringResource(R.string.empty_audio_title),
-                                desc = stringResource(R.string.empty_audio_desc),
-                                actionLabel = stringResource(R.string.open_file_saf),
-                                onAction = onOpenFilePicker
+                                desc = if (hasMediaPermission) {
+                                    stringResource(R.string.empty_audio_granted_desc)
+                                } else {
+                                    stringResource(R.string.empty_audio_desc)
+                                },
+                                actionLabel = if (!hasMediaPermission) {
+                                    stringResource(R.string.grant_access)
+                                } else {
+                                    stringResource(R.string.rescan_library)
+                                },
+                                onAction = if (!hasMediaPermission) {
+                                    onRequestMediaPermission
+                                } else {
+                                    { viewModel.refreshLibrary() }
+                                },
+                                secondaryActionLabel = if (!hasMediaPermission && permissionDenied) {
+                                    stringResource(R.string.open_app_settings)
+                                } else null,
+                                onSecondaryAction = if (!hasMediaPermission && permissionDenied) onOpenAppSettings else null
                             )
                         } else {
                             CompactMediaList(
@@ -663,10 +674,26 @@ fun LibraryScreen(
                         if (filteredFolders.isEmpty()) {
                             EmptyTabState(
                                 icon = Icons.Rounded.FolderOpen,
-                                title = "No Folders Found",
-                                desc = "Grant media access or add a folder manually to browse videos and songs by folder.",
-                                actionLabel = stringResource(R.string.add_folder_saf),
-                                onAction = onOpenFolderPicker
+                                title = stringResource(R.string.empty_folders_title),
+                                desc = if (hasMediaPermission) {
+                                    stringResource(R.string.empty_folders_granted_desc)
+                                } else {
+                                    stringResource(R.string.empty_folders_desc)
+                                },
+                                actionLabel = if (!hasMediaPermission) {
+                                    stringResource(R.string.grant_access)
+                                } else {
+                                    stringResource(R.string.rescan_library)
+                                },
+                                onAction = if (!hasMediaPermission) {
+                                    onRequestMediaPermission
+                                } else {
+                                    { viewModel.refreshLibrary() }
+                                },
+                                secondaryActionLabel = if (!hasMediaPermission && permissionDenied) {
+                                    stringResource(R.string.open_app_settings)
+                                } else null,
+                                onSecondaryAction = if (!hasMediaPermission && permissionDenied) onOpenAppSettings else null
                             )
                         } else {
                             LazyColumn(
@@ -788,8 +815,10 @@ private fun EmptyTabState(
     icon: ImageVector,
     title: String,
     desc: String,
-    actionLabel: String,
-    onAction: () -> Unit
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+    secondaryActionLabel: String? = null,
+    onSecondaryAction: (() -> Unit)? = null
 ) {
     Box(
         modifier = Modifier
@@ -827,13 +856,25 @@ private fun EmptyTabState(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
-            Spacer(Modifier.height(4.dp))
-            Button(
-                onClick = onAction,
-                colors = ButtonDefaults.buttonColors(containerColor = JitPlayBlue, contentColor = Color.White),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Text(actionLabel)
+            if (actionLabel != null && onAction != null) {
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = onAction,
+                        colors = ButtonDefaults.buttonColors(containerColor = JitPlayBlue, contentColor = Color.White),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(actionLabel)
+                    }
+                    if (secondaryActionLabel != null && onSecondaryAction != null) {
+                        OutlinedButton(
+                            onClick = onSecondaryAction,
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(secondaryActionLabel)
+                        }
+                    }
+                }
             }
         }
     }

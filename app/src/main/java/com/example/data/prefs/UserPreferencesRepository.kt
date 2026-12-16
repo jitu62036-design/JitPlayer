@@ -40,7 +40,8 @@ data class UserSettings(
     val githubRepo: String = "",
     val lastUpdateCheckMs: Long = 0L,
     val dismissedUpdateTag: String = "",
-    val lastNotifiedUpdateTag: String = ""
+    val lastNotifiedUpdateTag: String = "",
+    val hasPromptedMediaPermission: Boolean = false
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -69,6 +70,7 @@ class UserPreferencesRepository(private val context: Context) {
         val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
         val DISMISSED_UPDATE_TAG = stringPreferencesKey("dismissed_update_tag")
         val LAST_NOTIFIED_UPDATE_TAG = stringPreferencesKey("last_notified_update_tag")
+        val HAS_PROMPTED_MEDIA_PERMISSION = booleanPreferencesKey("has_prompted_media_permission")
     }
 
     val settingsFlow: Flow<UserSettings> = context.auraDataStore.data.map { prefs ->
@@ -102,7 +104,8 @@ class UserPreferencesRepository(private val context: Context) {
             githubRepo = prefs[Keys.GITHUB_REPO] ?: "",
             lastUpdateCheckMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L,
             dismissedUpdateTag = prefs[Keys.DISMISSED_UPDATE_TAG] ?: "",
-            lastNotifiedUpdateTag = prefs[Keys.LAST_NOTIFIED_UPDATE_TAG] ?: ""
+            lastNotifiedUpdateTag = prefs[Keys.LAST_NOTIFIED_UPDATE_TAG] ?: "",
+            hasPromptedMediaPermission = prefs[Keys.HAS_PROMPTED_MEDIA_PERMISSION] ?: false
         )
     }
 
@@ -185,5 +188,9 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setLastNotifiedUpdateTag(tag: String) {
         context.auraDataStore.edit { it[Keys.LAST_NOTIFIED_UPDATE_TAG] = tag }
+    }
+
+    suspend fun setHasPromptedMediaPermission(prompted: Boolean) {
+        context.auraDataStore.edit { it[Keys.HAS_PROMPTED_MEDIA_PERMISSION] = prompted }
     }
 }

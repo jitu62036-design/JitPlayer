@@ -12,13 +12,13 @@ import org.junit.Test
 class UpdateCheckerTest {
 
     @Test
-    fun permanentGitHubOwnerAndAppIdentityArePreservedForV1_2() {
+    fun permanentGitHubOwnerAndAppIdentityArePreservedForV1_3() {
         assertEquals("jitu62036-design", BuildConfig.UPDATE_GITHUB_OWNER)
         assertEquals("jitu62036-design/JitPlayer", BuildConfig.UPDATE_GITHUB_REPO)
         assertEquals("com.aistudio.auraplay.vqkrmx", BuildConfig.APPLICATION_ID)
-        assertEquals(3, BuildConfig.VERSION_CODE)
-        assertEquals("1.2", BuildConfig.VERSION_NAME)
-        assertEquals("v1.2", BuildConfig.RELEASE_TAG)
+        assertEquals(4, BuildConfig.VERSION_CODE)
+        assertEquals("1.3", BuildConfig.VERSION_NAME)
+        assertEquals("v1.3", BuildConfig.RELEASE_TAG)
     }
 
     @Test

@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -29,14 +30,20 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -53,6 +60,7 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.VaultScreen
 import com.example.ui.screens.VideoPlayerScreen
 import com.example.ui.theme.AuraPlayTheme
+import com.example.util.findActivity
 import com.example.viewmodel.AuraViewModel
 import java.util.Locale
 
@@ -134,10 +142,18 @@ private fun AuraPlayRootContent(
 
     var activePlayer by remember { mutableStateOf(ActiveFullScreenPlayer.NONE) }
     var hasMediaPermission by remember { mutableStateOf(checkMediaPermissions(activityContext)) }
+    var hasDeniedPermissionInSession by remember { mutableStateOf(false) }
+    var lastPermissionLaunchMs by remember { mutableLongStateOf(0L) }
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     val requiredPermissions = remember {
         buildList {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                add(Manifest.permission.READ_MEDIA_VIDEO)
+                add(Manifest.permission.READ_MEDIA_AUDIO)
+                add(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add(Manifest.permission.READ_MEDIA_VIDEO)
                 add(Manifest.permission.READ_MEDIA_AUDIO)
                 add(Manifest.permission.POST_NOTIFICATIONS)
@@ -147,48 +163,38 @@ private fun AuraPlayRootContent(
         }.toTypedArray()
     }
 
+    val permissionBlockedMessage = stringResourceOrFallback(
+        activityContext,
+        com.example.R.string.permission_blocked_hint,
+        "Media permission is blocked. Tap Open App Settings to allow access."
+    )
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {
-        hasMediaPermission = checkMediaPermissions(activityContext)
-        if (hasMediaPermission) {
-            viewModel.refreshLibrary()
-        }
-    }
-
-    val openFileLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            runCatching {
-                activityContext.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            }
-            viewModel.importAndPlayUri(uri) { model ->
-                viewModel.playbackController.playMedia(model, listOf(model))
-                activePlayer = if (model.mediaType == MediaType.VIDEO) {
-                    ActiveFullScreenPlayer.VIDEO
-                } else {
-                    ActiveFullScreenPlayer.AUDIO
-                }
+        viewModel.markMediaPermissionPrompted()
+        val granted = checkMediaPermissions(activityContext)
+        hasMediaPermission = granted
+        if (granted) {
+            hasDeniedPermissionInSession = false
+            viewModel.refreshLibrary(silent = false)
+        } else {
+            hasDeniedPermissionInSession = true
+            val elapsedMs = System.currentTimeMillis() - lastPermissionLaunchMs
+            if (elapsedMs in 0..300L && !shouldShowAnyMediaRationale(activityContext)) {
+                viewModel.emitMessage(permissionBlockedMessage)
             }
         }
     }
 
-    val openFolderLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
-    ) { uri ->
-        if (uri != null) {
-            runCatching {
-                activityContext.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            }
-            viewModel.addSafFolder(uri)
+    val openAppSettings: () -> Unit = {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", activityContext.packageName, null)
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
+        runCatching { activityContext.startActivity(intent) }
     }
 
     val importVaultLauncher = rememberLauncherForActivityResult(
@@ -211,7 +217,34 @@ private fun AuraPlayRootContent(
         viewModel.refreshInstallPermissionState()
     }
 
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val previouslyGranted = hasMediaPermission
+                val nowGranted = checkMediaPermissions(activityContext)
+                hasMediaPermission = nowGranted
+                if (nowGranted) {
+                    hasDeniedPermissionInSession = false
+                    viewModel.refreshLibrary(silent = previouslyGranted)
+                } else if (previouslyGranted) {
+                    viewModel.refreshLibrary(silent = true)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     LaunchedEffect(Unit) {
+        val granted = checkMediaPermissions(activityContext)
+        hasMediaPermission = granted
+        if (granted) {
+            viewModel.markMediaPermissionPrompted()
+            viewModel.refreshLibrary(silent = false)
+        } else if (viewModel.consumeFirstLaunchMediaPermissionPrompt()) {
+            lastPermissionLaunchMs = System.currentTimeMillis()
+            permissionLauncher.launch(requiredPermissions)
+        }
         viewModel.checkForUpdates(manual = false)
     }
 
@@ -311,9 +344,12 @@ private fun AuraPlayRootContent(
                             viewModel = viewModel,
                             currentlyPlayingUri = playbackState.currentItem?.uri,
                             hasMediaPermission = hasMediaPermission,
-                            onRequestMediaPermission = { permissionLauncher.launch(requiredPermissions) },
-                            onOpenFilePicker = { openFileLauncher.launch(arrayOf("video/*", "audio/*")) },
-                            onOpenFolderPicker = { openFolderLauncher.launch(null) },
+                            permissionDenied = !hasMediaPermission && (hasDeniedPermissionInSession || settings.hasPromptedMediaPermission),
+                            onRequestMediaPermission = {
+                                lastPermissionLaunchMs = System.currentTimeMillis()
+                                permissionLauncher.launch(requiredPermissions)
+                            },
+                            onOpenAppSettings = openAppSettings,
                             onOpenSettings = {
                                 navController.navigate(ROUTE_SETTINGS) {
                                     launchSingleTop = true
@@ -427,10 +463,32 @@ private fun AuraPlayRootContent(
 }
 
 private fun checkMediaPermissions(context: Context): Boolean {
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
-    } else {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+    return when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
+        }
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
+        }
+        else -> {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        }
     }
+}
+
+private fun shouldShowAnyMediaRationale(context: Context): Boolean {
+    val activity = context.findActivity() ?: return false
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.READ_MEDIA_VIDEO) ||
+            ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.READ_MEDIA_AUDIO)
+    } else {
+        ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+}
+
+private fun stringResourceOrFallback(context: Context, resId: Int, fallback: String): String {
+    return runCatching { context.getString(resId) }.getOrDefault(fallback)
 }

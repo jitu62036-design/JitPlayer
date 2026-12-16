@@ -19,16 +19,21 @@
     <string name="sort_duration">अवधि</string>
 
     <string name="permission_title">स्थानीय मीडिया एक्सेस करें</string>
-    <string name="permission_desc">डिवाइस के वीडियो और संगीत को स्वतः स्कैन करने के लिए अनुमति दें, या बिना अनुमति के मैन्युअल रूप से फ़ाइल चुनें।</string>
+    <string name="permission_desc">अपने डिवाइस के सभी वीडियो और गानों को स्वतः स्कैन और व्यवस्थित करने के लिए मीडिया अनुमति दें।</string>
     <string name="grant_access">मीडिया अनुमति दें</string>
-    <string name="open_file_saf">फ़ाइल चुनें</string>
-    <string name="add_folder_saf">फ़ोल्डर जोड़ें</string>
+    <string name="open_app_settings">ऐप सेटिंग्स खोलें</string>
+    <string name="permission_blocked_hint">मीडिया अनुमति ब्लॉक है। अनुमति देने के लिए ऐप सेटिंग्स खोलें पर टैप करें।</string>
     <string name="rescan_library">फिर से स्कैन करें</string>
 
     <string name="empty_videos_title">कोई वीडियो नहीं मिला</string>
-    <string name="empty_videos_desc">स्थानीय MP4, MKV, AVI, MOV, WebM, FLV या TS वीडियो चलाने के लिए फ़ाइल चुनें या मीडिया अनुमति दें।</string>
+    <string name="empty_videos_desc">डिवाइस के MP4, MKV, AVI, MOV, WebM, FLV और TS वीडियो स्वतः लोड करने के लिए मीडिया अनुमति दें।</string>
+    <string name="empty_videos_granted_desc">आपके डिवाइस पर अभी कोई समर्थित स्थानीय वीडियो फ़ाइल नहीं मिली।</string>
     <string name="empty_audio_title">कोई ऑडियो ट्रैक नहीं मिला</string>
-    <string name="empty_audio_desc">MP3, FLAC, WAV, AAC, OGG या M4A चलाने के लिए फ़ाइल चुनें या ऑडियो अनुमति दें।</string>
+    <string name="empty_audio_desc">डिवाइस के MP3, FLAC, WAV, AAC, OGG और M4A गाने स्वतः लोड करने के लिए मीडिया अनुमति दें।</string>
+    <string name="empty_audio_granted_desc">आपके डिवाइस पर अभी कोई समर्थित स्थानीय ऑडियो ट्रैक नहीं मिला।</string>
+    <string name="empty_folders_title">कोई फ़ोल्डर नहीं मिला</string>
+    <string name="empty_folders_desc">अपने वीडियो और गानों को फ़ोल्डर के अनुसार स्वतः व्यवस्थित करने के लिए मीडिया अनुमति दें।</string>
+    <string name="empty_folders_granted_desc">आपके डिवाइस पर अभी कोई स्थानीय मीडिया फ़ोल्डर नहीं मिला।</string>
 
     <string name="decoder_mode">डिकोडर मोड</string>
     <string name="decoder_hw">HW (हार्डवेयर)</string>

@@ -252,54 +252,6 @@ class MediaScannerRepository(private val context: Context) {
             )
         }
 
-    suspend fun scanSafFolder(treeUri: Uri): List<MediaItemModel> = withContext(Dispatchers.IO) {
-        val root = DocumentFile.fromTreeUri(context, treeUri) ?: return@withContext emptyList()
-        val folderName = root.name ?: "External Folder"
-        val items = mutableListOf<MediaItemModel>()
-        collectDocuments(root, folderName, items, depth = 0)
-        items
-    }
-
-    private fun collectDocuments(
-        dir: DocumentFile,
-        folderName: String,
-        out: MutableList<MediaItemModel>,
-        depth: Int
-    ) {
-        if (depth > 2 || out.size >= MAX_SAF_ITEMS) return
-        val children = runCatching { dir.listFiles() }.getOrDefault(emptyArray())
-        for (doc in children) {
-            if (out.size >= MAX_SAF_ITEMS) break
-            if (doc.isDirectory) {
-                collectDocuments(doc, doc.name ?: folderName, out, depth + 1)
-            } else if (doc.isFile) {
-                val name = doc.name ?: continue
-                val ext = name.substringAfterLast('.', "").lowercase()
-                val mime = doc.type.orEmpty()
-                val type = when {
-                    mime.startsWith("video/") || ext in videoExtensions -> MediaType.VIDEO
-                    mime.startsWith("audio/") || ext in audioExtensions -> MediaType.AUDIO
-                    else -> null
-                } ?: continue
-
-                out.add(
-                    MediaItemModel(
-                        id = "doc_${doc.uri.toString().hashCode()}",
-                        uri = doc.uri.toString(),
-                        title = name.substringBeforeLast('.'),
-                        displayName = name,
-                        mediaType = type,
-                        folderName = folderName,
-                        folderPath = folderName,
-                        sizeBytes = doc.length(),
-                        dateAddedSec = doc.lastModified() / 1000L,
-                        mimeType = mime
-                    )
-                )
-            }
-        }
-    }
-
     suspend fun renameMedia(item: MediaItemModel, newDisplayName: String): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val uri = Uri.parse(item.uri)
@@ -387,9 +339,5 @@ class MediaScannerRepository(private val context: Context) {
             longSide >= 1280 || shortSide >= 720 -> "720p"
             else -> "${shortSide}p"
         }
-    }
-
-    companion object {
-        private const val MAX_SAF_ITEMS = 5_000
     }
 }

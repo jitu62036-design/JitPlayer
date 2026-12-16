@@ -19,16 +19,21 @@
     <string name="sort_duration">Duration</string>
 
     <string name="permission_title">Access Your Local Media</string>
-    <string name="permission_desc">Grant media access to automatically scan videos and music on your device, or pick files manually without granting storage access.</string>
+    <string name="permission_desc">Grant media access so JitPlay can automatically scan and organize all videos and songs on your device.</string>
     <string name="grant_access">Grant Media Access</string>
-    <string name="open_file_saf">Open File Manually</string>
-    <string name="add_folder_saf">Add Folder</string>
+    <string name="open_app_settings">Open App Settings</string>
+    <string name="permission_blocked_hint">Media permission is blocked. Tap Open App Settings to allow access.</string>
     <string name="rescan_library">Rescan Library</string>
 
     <string name="empty_videos_title">No Videos Found</string>
-    <string name="empty_videos_desc">Tap Open File to play any local MP4, MKV, AVI, MOV, WebM, FLV, or TS video, or grant media access to scan your device.</string>
+    <string name="empty_videos_desc">Grant media access to automatically load MP4, MKV, AVI, MOV, WebM, FLV, and TS videos from your device.</string>
+    <string name="empty_videos_granted_desc">No supported local video files were found on your device yet.</string>
     <string name="empty_audio_title">No Audio Tracks Found</string>
-    <string name="empty_audio_desc">Tap Open File to play MP3, FLAC, WAV, AAC, OGG, or M4A tracks, or grant audio access to scan your library.</string>
+    <string name="empty_audio_desc">Grant media access to automatically load MP3, FLAC, WAV, AAC, OGG, and M4A tracks from your device.</string>
+    <string name="empty_audio_granted_desc">No supported local audio tracks were found on your device yet.</string>
+    <string name="empty_folders_title">No Folders Found</string>
+    <string name="empty_folders_desc">Grant media access to automatically organize your device videos and songs by folder.</string>
+    <string name="empty_folders_granted_desc">No local media folders were found on your device yet.</string>
 
     <string name="decoder_mode">Decoder Mode</string>
     <string name="decoder_hw">HW (Hardware)</string>

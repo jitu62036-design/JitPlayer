@@ -2,7 +2,11 @@ package com.example.viewmodel
 
 import android.app.Application
 import android.content.IntentSender
+import android.database.ContentObserver
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.AuraPlayApplication
@@ -27,6 +31,10 @@ import com.example.updater.GitHubReleaseInfo
 import com.example.updater.UpdateNotificationManager
 import com.example.updater.UpdateUiState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -122,22 +130,94 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         (scanned + saf.filter { it.mediaType == MediaType.AUDIO }).distinctBy { it.uri }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    private var refreshJob: Job? = null
+    private var observerDebounceJob: Job? = null
+
+    private val mediaContentObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            scheduleAutoRefreshFromObserver()
+        }
+
+        override fun onChange(selfChange: Boolean, uri: Uri?) {
+            scheduleAutoRefreshFromObserver()
+        }
+    }
+
     init {
         viewModelScope.launch(Dispatchers.Default) {
             _codecCapabilities.value = CodecCapabilityInspector.inspectDeviceCapabilities()
         }
+        registerMediaStoreObservers()
         refreshLibrary()
     }
 
-    fun refreshLibrary() {
-        viewModelScope.launch {
-            _isScanning.value = true
-            val v = scanner.scanVideos()
-            val a = scanner.scanAudio()
-            _videos.value = v
-            _audio.value = a
-            _isScanning.value = false
+    private fun registerMediaStoreObservers() {
+        runCatching {
+            val resolver = app.contentResolver
+            resolver.registerContentObserver(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                true,
+                mediaContentObserver
+            )
+            resolver.registerContentObserver(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                true,
+                mediaContentObserver
+            )
         }
+    }
+
+    private fun scheduleAutoRefreshFromObserver() {
+        observerDebounceJob?.cancel()
+        observerDebounceJob = viewModelScope.launch {
+            delay(650L)
+            refreshLibrary(silent = true)
+        }
+    }
+
+    fun refreshLibrary(silent: Boolean = false) {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
+            if (!silent) {
+                _isScanning.value = true
+            }
+            try {
+                val (v, a) = coroutineScope {
+                    val videosDeferred = async { scanner.scanVideos() }
+                    val audioDeferred = async { scanner.scanAudio() }
+                    videosDeferred.await() to audioDeferred.await()
+                }
+                _videos.value = v
+                _audio.value = a
+            } finally {
+                _isScanning.value = false
+            }
+        }
+    }
+
+    suspend fun consumeFirstLaunchMediaPermissionPrompt(): Boolean {
+        val prompted = prefs.settingsFlow.first().hasPromptedMediaPermission
+        if (!prompted) {
+            prefs.setHasPromptedMediaPermission(true)
+            return true
+        }
+        return false
+    }
+
+    fun markMediaPermissionPrompted() {
+        viewModelScope.launch {
+            prefs.setHasPromptedMediaPermission(true)
+        }
+    }
+
+    fun emitMessage(message: String) {
+        _snackbarMessages.tryEmit(message)
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        observerDebounceJob?.cancel()
+        runCatching { app.contentResolver.unregisterContentObserver(mediaContentObserver) }
     }
 
     fun setSearchQuery(query: String) {
@@ -191,16 +271,6 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             val model = scanner.inspectSingleUri(uri, fallbackType)
             _safMedia.update { current -> (listOf(model) + current).distinctBy { it.uri } }
             onReady(model)
-        }
-    }
-
-    fun addSafFolder(treeUri: Uri) {
-        viewModelScope.launch {
-            _isScanning.value = true
-            val found = scanner.scanSafFolder(treeUri)
-            _safMedia.update { current -> (found + current).distinctBy { it.uri } }
-            _isScanning.value = false
-            _snackbarMessages.tryEmit("Added ${found.size} media files from folder")
         }
     }
 
