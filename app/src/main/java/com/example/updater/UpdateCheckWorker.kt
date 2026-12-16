@@ -24,14 +24,17 @@ class UpdateCheckWorker(
             val app = applicationContext as? AuraPlayApplication
             val prefs = app?.preferences ?: UserPreferencesRepository(applicationContext)
             val settings = prefs.settingsFlow.first()
-            val repo = settings.githubRepo.trim()
-            if (repo.isBlank()) return@runCatching Result.success()
 
             val updater = app?.releaseUpdater ?: GitHubReleaseUpdater(applicationContext)
-            val fetchResult = updater.fetchLatestRelease(repo)
+            val fetchResult = updater.fetchLatestReleaseForConfiguredAccount(settings.githubRepo)
             prefs.setLastUpdateCheckMs(System.currentTimeMillis())
 
-            val release = fetchResult.getOrNull() ?: return@runCatching Result.success()
+            val resolved = fetchResult.getOrNull() ?: return@runCatching Result.success()
+            if (resolved.repositorySlug.isNotBlank() && resolved.repositorySlug != settings.githubRepo) {
+                prefs.setGithubRepo(resolved.repositorySlug)
+            }
+
+            val release = resolved.release ?: return@runCatching Result.success()
             if (!updater.isReleaseNewer(release)) return@runCatching Result.success()
 
             if (release.tagName != settings.dismissedUpdateTag &&

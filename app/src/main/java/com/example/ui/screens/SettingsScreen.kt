@@ -84,7 +84,6 @@ fun SettingsScreen(
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     var showEqualizerSheet by remember { mutableStateOf(false) }
     var expandCodecs by remember { mutableStateOf(false) }
-    var showRepoDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
@@ -326,11 +325,7 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.titleSmall
                 )
                 Text(
-                    text = if (settings.githubRepo.isNotBlank()) {
-                        "GitHub Repo: ${settings.githubRepo} • Auto-checks on launch & every 6 hours"
-                    } else {
-                        "Set your GitHub repository (owner/repo) to enable automatic GitHub Releases updates."
-                    },
+                    text = "Automatic updates enabled • Checks on launch & every 6 hours",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -346,33 +341,25 @@ fun SettingsScreen(
                     )
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = { viewModel.checkForUpdates(manual = true) },
-                        enabled = updateState !is UpdateUiState.Checking &&
-                            updateState !is UpdateUiState.Downloading &&
-                            updateState !is UpdateUiState.Verifying,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("settings_check_updates_button")
-                    ) {
-                        if (updateState is UpdateUiState.Checking) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(stringResource(R.string.checking_for_updates))
-                        } else {
-                            Text(stringResource(R.string.check_for_updates))
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = { showRepoDialog = true },
-                        modifier = Modifier.testTag("settings_configure_repo_button")
-                    ) {
-                        Text(if (settings.githubRepo.isBlank()) "Set Repo" else "Edit Repo")
+                Button(
+                    onClick = { viewModel.checkForUpdates(manual = true) },
+                    enabled = updateState !is UpdateUiState.Checking &&
+                        updateState !is UpdateUiState.Downloading &&
+                        updateState !is UpdateUiState.Verifying,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_check_updates_button")
+                ) {
+                    if (updateState is UpdateUiState.Checking) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.checking_for_updates))
+                    } else {
+                        Text(stringResource(R.string.check_for_updates))
                     }
                 }
             }
@@ -400,47 +387,6 @@ fun SettingsScreen(
             audioEffects = viewModel.playbackController.audioEffects,
             onPersist = { viewModel.persistAudioFx() },
             onDismiss = { showEqualizerSheet = false }
-        )
-    }
-
-    if (showRepoDialog) {
-        var repoText by remember(settings.githubRepo) { mutableStateOf(settings.githubRepo) }
-        AlertDialog(
-            onDismissRequest = { showRepoDialog = false },
-            title = { Text(stringResource(R.string.update_configure_repo)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Enter the public GitHub repository hosting your Releases (for example: myname/jitplay).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = repoText,
-                        onValueChange = { repoText = it },
-                        singleLine = true,
-                        label = { Text(stringResource(R.string.update_repo_label)) },
-                        modifier = Modifier.testTag("github_repo_input")
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (viewModel.setGithubRepo(repoText)) {
-                            showRepoDialog = false
-                        }
-                    },
-                    modifier = Modifier.testTag("save_github_repo_button")
-                ) {
-                    Text(stringResource(R.string.save))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showRepoDialog = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            }
         )
     }
 }

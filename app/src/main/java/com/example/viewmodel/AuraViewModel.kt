@@ -574,55 +574,39 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Native GitHub Releases Automatic Updater
-    fun setGithubRepo(rawRepo: String): Boolean {
-        val clean = rawRepo.trim().removePrefix("https://github.com/").removeSuffix("/")
-        if (clean.isNotEmpty() && !updater.isValidRepoFormat(clean)) {
-            _snackbarMessages.tryEmit("Use owner/repo format (e.g. username/jitplay)")
-            return false
-        }
-        viewModelScope.launch {
-            prefs.setGithubRepo(clean)
-            _snackbarMessages.tryEmit(
-                if (clean.isEmpty()) "GitHub update repository cleared" else "Saved GitHub repo: $clean"
-            )
-        }
-        return true
-    }
-
+    // Native GitHub Releases Automatic Updater (permanently configured for jitu62036-design)
     fun checkForUpdates(manual: Boolean, autoDownloadIfAvailable: Boolean = false) {
         viewModelScope.launch {
             val currentSettings = prefs.settingsFlow.first()
-            val repo = currentSettings.githubRepo.trim()
-            if (repo.isBlank()) {
-                if (manual || autoDownloadIfAvailable) {
-                    _updateState.value = UpdateUiState.Error(
-                        message = "Configure your GitHub repository (owner/repo) in Settings -> App Updates to check for releases.",
-                        showDialog = manual || autoDownloadIfAvailable
-                    )
-                }
-                return@launch
-            }
-
             _updateState.value = UpdateUiState.Checking
-            val result = updater.fetchLatestRelease(repo)
+            val result = updater.fetchLatestReleaseForConfiguredAccount(currentSettings.githubRepo)
             val now = System.currentTimeMillis()
             prefs.setLastUpdateCheckMs(now)
 
             result.onFailure { err ->
                 if (manual || autoDownloadIfAvailable) {
                     _updateState.value = UpdateUiState.Error(
-                        message = err.message ?: "Unable to reach GitHub Releases API.",
+                        message = err.message ?: "Unable to reach GitHub Releases API. Please check your internet connection.",
                         showDialog = true
                     )
                 } else {
                     _updateState.value = UpdateUiState.Idle
                 }
-            }.onSuccess { release ->
+            }.onSuccess { resolved ->
+                if (resolved.repositorySlug.isNotBlank() && resolved.repositorySlug != currentSettings.githubRepo) {
+                    prefs.setGithubRepo(resolved.repositorySlug)
+                }
+
+                val release = resolved.release
                 if (release == null || !updater.isReleaseNewer(release)) {
                     _updateState.value = UpdateUiState.UpToDate(now)
                     if (manual) {
-                        _snackbarMessages.tryEmit("You are already on the latest version")
+                        val message = if (resolved.repositorySlug.isBlank()) {
+                            "No public APK releases found yet under github.com/${com.example.BuildConfig.UPDATE_GITHUB_OWNER}."
+                        } else {
+                            "You are already on the latest version"
+                        }
+                        _snackbarMessages.tryEmit(message)
                     }
                     return@onSuccess
                 }
@@ -633,7 +617,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     return@onSuccess
                 }
 
-                // Send notification if this is a brand-new release discovered on open
+                // Send notification if this is a brand-new release discovered on launch
                 if (!manual && release.tagName != currentSettings.lastNotifiedUpdateTag) {
                     UpdateNotificationManager.showUpdateAvailableNotification(getApplication(), release)
                     prefs.setLastNotifiedUpdateTag(release.tagName)
