@@ -1,12 +1,14 @@
 package com.example.ui.components
 
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,24 +18,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -54,9 +51,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,13 +77,14 @@ import com.example.util.FormatUtils
 private data class HomeTabSpec(
     val tab: HomeTab,
     val labelRes: Int,
-    val icon: ImageVector
+    @DrawableRes val iconRes: Int
 )
 
 /**
  * Horizontal rounded pill navigation tabs: Videos, Songs, Playlists, Folders.
- * Selected tab uses JitPlay Blue with white icon & text; inactive tabs use a sleek dark surface
- * with muted gray icon & text. Adapts gracefully to compact phones, large fonts, and wide tablets
+ * Displays glossy full-color 3D transparent icons in both selected and unselected states;
+ * selected tab uses JitPlay Blue with white text while inactive tabs use a sleek dark surface
+ * with muted gray text. Adapts gracefully to compact phones, large fonts, and wide tablets
  * without clipping or overlapping.
  */
 @Composable
@@ -94,10 +95,10 @@ fun HomePillTabBar(
 ) {
     val tabs = remember {
         listOf(
-            HomeTabSpec(HomeTab.VIDEOS, R.string.nav_videos, Icons.Rounded.PlayCircle),
-            HomeTabSpec(HomeTab.SONGS, R.string.nav_songs, Icons.Rounded.MusicNote),
-            HomeTabSpec(HomeTab.PLAYLISTS, R.string.tab_playlists, Icons.AutoMirrored.Rounded.QueueMusic),
-            HomeTabSpec(HomeTab.FOLDERS, R.string.tab_folders, Icons.Rounded.Folder)
+            HomeTabSpec(HomeTab.VIDEOS, R.string.nav_videos, R.drawable.img_nav_videos_3d),
+            HomeTabSpec(HomeTab.SONGS, R.string.nav_songs, R.drawable.img_nav_songs_3d),
+            HomeTabSpec(HomeTab.PLAYLISTS, R.string.tab_playlists, R.drawable.img_nav_playlists_3d),
+            HomeTabSpec(HomeTab.FOLDERS, R.string.tab_folders, R.drawable.img_nav_folders_3d)
         )
     }
 
@@ -111,9 +112,9 @@ fun HomePillTabBar(
             .padding(vertical = 6.dp)
     ) {
         val compactScreen = maxWidth < 380.dp
-        val pillHorizontalPadding = if (compactScreen) 9.dp else 12.dp
-        val tabSpacing = if (compactScreen) 6.dp else 8.dp
-        val iconSize = if (compactScreen) 15.dp else 16.dp
+        val pillHorizontalPadding = if (compactScreen) 8.dp else 11.dp
+        val tabSpacing = if (compactScreen) 5.dp else 7.dp
+        val iconSize = if (compactScreen) 18.dp else 20.dp
         val labelSize = if (compactScreen) 12.sp else 13.sp
 
         Row(
@@ -137,22 +138,32 @@ fun HomePillTabBar(
                     animationSpec = tween(durationMillis = 200),
                     label = "pill_fg_${spec.tab.name}"
                 )
+                val iconScale by animateFloatAsState(
+                    targetValue = if (selected) 1.08f else 1.0f,
+                    animationSpec = tween(durationMillis = 200),
+                    label = "pill_icon_scale_${spec.tab.name}"
+                )
 
                 Row(
                     modifier = Modifier
                         .clip(CircleShape)
                         .background(bgColor)
                         .clickable { onSelectTab(spec.tab) }
-                        .padding(horizontal = pillHorizontalPadding, vertical = 9.dp)
+                        .padding(horizontal = pillHorizontalPadding, vertical = 8.dp)
                         .testTag("home_tab_${spec.tab.name.lowercase()}"),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(if (compactScreen) 5.dp else 6.dp)
                 ) {
-                    Icon(
-                        imageVector = spec.icon,
+                    Image(
+                        painter = painterResource(id = spec.iconRes),
                         contentDescription = null,
-                        tint = fgColor,
-                        modifier = Modifier.size(iconSize)
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .size(iconSize)
+                            .graphicsLayer {
+                                scaleX = iconScale
+                                scaleY = iconScale
+                            }
                     )
                     Text(
                         text = stringResource(spec.labelRes),
