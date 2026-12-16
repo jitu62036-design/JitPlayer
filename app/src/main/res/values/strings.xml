@@ -31,9 +31,9 @@
     <string name="empty_audio_title">No Audio Tracks Found</string>
     <string name="empty_audio_desc">Grant media access to automatically load MP3, FLAC, WAV, AAC, OGG, and M4A tracks from your device.</string>
     <string name="empty_audio_granted_desc">No supported local audio tracks were found on your device yet.</string>
-    <string name="empty_folders_title">No Folders Found</string>
-    <string name="empty_folders_desc">Grant media access to automatically organize your device videos and songs by folder.</string>
-    <string name="empty_folders_granted_desc">No local media folders were found on your device yet.</string>
+    <string name="empty_folders_title">No Video Folders Found</string>
+    <string name="empty_folders_desc">Grant media access to automatically organize your device videos by folder.</string>
+    <string name="empty_folders_granted_desc">No local folders containing supported videos were found on your device yet.</string>
 
     <string name="decoder_mode">Decoder Mode</string>
     <string name="decoder_hw">HW (Hardware)</string>

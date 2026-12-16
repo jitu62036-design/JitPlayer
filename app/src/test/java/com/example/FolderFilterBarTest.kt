@@ -258,16 +258,98 @@ class FolderFilterBarTest {
         composeRule.onNodeWithTag("folder_filter_bar").assertDoesNotExist()
         composeRule.onNodeWithTag("create_playlist_button").assertIsDisplayed()
 
-        // 4. Folders tab must NOT show folder filter bar and retains full Folders tab unchanged
+        // 4. Folders tab must NOT show folder filter bar and displays ONLY video folders (excluding audio-only folders)
         composeRule.onNodeWithTag("home_tab_folders").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("folder_filter_bar").assertDoesNotExist()
-        composeRule.onNodeWithText("WhatsApp Audio").assertIsDisplayed()
         composeRule.onNodeWithText("Camera").assertIsDisplayed()
+        composeRule.onNodeWithText("WhatsApp Video").assertIsDisplayed()
+        composeRule.onAllNodesWithText("WhatsApp Audio").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Music").assertCountEquals(0)
         assertTrue(viewModel.homeTab.value == HomeTab.FOLDERS)
     }
 
-    private fun sampleVideo(id: String, title: String, folderName: String) = MediaItemModel(
+    @Test
+    fun foldersTab_displaysOnlyVideoFolders_excludesAudioFromMixedFolders_andHidesEmptyVideoFolders() {
+        val app = ApplicationProvider.getApplicationContext<AuraPlayApplication>()
+        val viewModel = AuraViewModel(app).also { createdViewModel = it }
+
+        val mixedVideos = listOf(
+            sampleVideo("v1", "Camera Clip", "Camera", sizeBytes = 10_000_000L),
+            sampleVideo("v2", "Downloaded Movie", "Download", sizeBytes = 20_000_000L)
+        )
+        val audioTracks = listOf(
+            sampleAudio("a1", "Audio Only Album Track", "Music"),
+            sampleAudio("a2", "Voice Note", "WhatsApp Audio"),
+            sampleAudio("a3", "Downloaded Song One", "Download"),
+            sampleAudio("a4", "Downloaded Song Two", "Download")
+        )
+
+        // Unit check: groupVideoFolders excludes audio-only folders and excludes audio from mixed folders
+        val grouped = viewModel.groupVideoFolders(mixedVideos + audioTracks)
+        assertEquals(listOf("Camera", "Download"), grouped.map { it.name })
+        val downloadGroup = grouped.first { it.name == "Download" }
+        assertEquals(1, downloadGroup.itemCount)
+        assertEquals(20_000_000L, downloadGroup.totalSizeBytes)
+        assertEquals(listOf("vid_v2"), downloadGroup.items.map { it.id })
+
+        viewModel.updateMediaForTesting(mixedVideos, audioTracks)
+        viewModel.setHomeTab(HomeTab.FOLDERS)
+
+        composeRule.setContent {
+            AuraPlayTheme(themeMode = ThemeMode.AMOLED) {
+                Box(modifier = Modifier.size(width = 390.dp, height = 780.dp)) {
+                    LibraryScreen(
+                        viewModel = viewModel,
+                        currentlyPlayingUri = null,
+                        hasMediaPermission = true,
+                        permissionDenied = false,
+                        onRequestMediaPermission = {},
+                        onOpenAppSettings = {},
+                        onOpenSettings = {},
+                        onPlayMedia = { _, _, _ -> },
+                        onShareMedia = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Audio-only folders are excluded completely
+        composeRule.onAllNodesWithText("Music").assertCountEquals(0)
+        composeRule.onAllNodesWithText("WhatsApp Audio").assertCountEquals(0)
+
+        // Video folders appear with ONLY video counts & video sizes (never song counts)
+        composeRule.onNodeWithText("Camera").assertIsDisplayed()
+        composeRule.onNodeWithText("Download").assertIsDisplayed()
+        composeRule.onNodeWithText("1 video • ${com.example.util.FormatUtils.formatFileSize(20_000_000L)}").assertIsDisplayed()
+
+        // Open mixed "Download" folder -> shows ONLY the video, NOT the two songs in Download
+        composeRule.onNodeWithText("Download").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Downloaded Movie").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Downloaded Song One").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Downloaded Song Two").assertCountEquals(0)
+
+        // Deleting the last video from "Download" hides the folder and exits drill-in cleanly
+        viewModel.updateMediaForTesting(
+            videos = mixedVideos.filterNot { it.folderName == "Download" },
+            audio = audioTracks
+        )
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("Download").assertCountEquals(0)
+        composeRule.onNodeWithText("Camera").assertIsDisplayed()
+
+        // Songs tab and its Download filter chip keep all audio files intact
+        composeRule.onNodeWithTag("home_tab_songs").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("folder_chip_download").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Downloaded Song One").assertIsDisplayed()
+        composeRule.onNodeWithText("Downloaded Song Two").assertIsDisplayed()
+    }
+
+    private fun sampleVideo(id: String, title: String, folderName: String, sizeBytes: Long = 12_000_000L) = MediaItemModel(
         id = "vid_$id",
         uri = "content://media/external/video/media/$id",
         title = title,
@@ -276,7 +358,7 @@ class FolderFilterBarTest {
         folderName = folderName,
         folderPath = "$folderName/",
         durationMs = 45_000L,
-        sizeBytes = 12_000_000L,
+        sizeBytes = sizeBytes,
         dateAddedSec = 1_700_000_000L + id.filter { it.isDigit() }.toLongOrNull().let { it ?: 0L }
     )
 

@@ -31,9 +31,9 @@
     <string name="empty_audio_title">कोई ऑडियो ट्रैक नहीं मिला</string>
     <string name="empty_audio_desc">डिवाइस के MP3, FLAC, WAV, AAC, OGG और M4A गाने स्वतः लोड करने के लिए मीडिया अनुमति दें।</string>
     <string name="empty_audio_granted_desc">आपके डिवाइस पर अभी कोई समर्थित स्थानीय ऑडियो ट्रैक नहीं मिला।</string>
-    <string name="empty_folders_title">कोई फ़ोल्डर नहीं मिला</string>
-    <string name="empty_folders_desc">अपने वीडियो और गानों को फ़ोल्डर के अनुसार स्वतः व्यवस्थित करने के लिए मीडिया अनुमति दें।</string>
-    <string name="empty_folders_granted_desc">आपके डिवाइस पर अभी कोई स्थानीय मीडिया फ़ोल्डर नहीं मिला।</string>
+    <string name="empty_folders_title">कोई वीडियो फ़ोल्डर नहीं मिला</string>
+    <string name="empty_folders_desc">अपने डिवाइस के वीडियो को फ़ोल्डर के अनुसार स्वतः व्यवस्थित करने के लिए मीडिया अनुमति दें।</string>
+    <string name="empty_folders_granted_desc">आपके डिवाइस पर अभी समर्थित वीडियो वाला कोई स्थानीय फ़ोल्डर नहीं मिला।</string>
 
     <string name="decoder_mode">डिकोडर मोड</string>
     <string name="decoder_hw">HW (हार्डवेयर)</string>

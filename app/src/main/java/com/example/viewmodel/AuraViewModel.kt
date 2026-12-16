@@ -342,6 +342,10 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             .sortedBy { it.name.lowercase() }
     }
 
+    fun groupVideoFolders(items: List<MediaItemModel>): List<MediaFolder> {
+        return groupByFolders(items.filter { it.mediaType == MediaType.VIDEO })
+    }
+
     fun importAndPlayUri(uri: Uri, fallbackType: MediaType = MediaType.VIDEO, onReady: (MediaItemModel) -> Unit) {
         viewModelScope.launch {
             val model = scanner.inspectSingleUri(uri, fallbackType)

@@ -199,8 +199,8 @@ fun LibraryScreen(
     val folderFilteredSongs = remember(filteredSongs, selectedAudioFolder) {
         FolderFilterUtils.filterByFolder(filteredSongs, selectedAudioFolder)
     }
-    val filteredFolders = remember(filteredVideos, filteredSongs) {
-        viewModel.groupByFolders(filteredVideos + filteredSongs)
+    val filteredFolders = remember(filteredVideos) {
+        viewModel.groupVideoFolders(filteredVideos)
     }
     val favoriteItems = remember(allMediaCombined, favoriteUris, searchQuery, sortField, sortAsc) {
         viewModel.filterAndSort(allMediaCombined.filter { it.uri in favoriteUris }, searchQuery, sortField, sortAsc)
@@ -472,18 +472,36 @@ fun LibraryScreen(
                 is CollectionDrillIn.Folder -> {
                     val liveFolder = filteredFolders.firstOrNull {
                         it.name == activeDrill.folder.name && it.path == activeDrill.folder.path
-                    } ?: activeDrill.folder
-                    CompactMediaList(
-                        items = liveFolder.items,
-                        currentlyPlayingUri = currentlyPlayingUri,
-                        favoriteUris = favoriteUris,
-                        historyByUri = historyByUri,
-                        onPlay = { item -> onPlayMedia(item, liveFolder.items, false) },
-                        onMore = { item ->
-                            actionTargetItem = item
-                            actionQueue = liveFolder.items
+                    } ?: filteredFolders.firstOrNull {
+                        it.name.equals(activeDrill.folder.name, ignoreCase = true)
+                    }
+                    LaunchedEffect(liveFolder, searchQuery) {
+                        if (liveFolder == null && searchQuery.isBlank()) {
+                            drillIn = null
                         }
-                    )
+                    }
+                    val folderVideos = remember(liveFolder) {
+                        liveFolder?.items?.filter { it.mediaType == MediaType.VIDEO }.orEmpty()
+                    }
+                    if (folderVideos.isEmpty()) {
+                        EmptyTabState(
+                            icon = Icons.Rounded.VideoLibrary,
+                            title = stringResource(R.string.empty_videos_title),
+                            desc = stringResource(R.string.empty_videos_granted_desc)
+                        )
+                    } else {
+                        CompactMediaList(
+                            items = folderVideos,
+                            currentlyPlayingUri = currentlyPlayingUri,
+                            favoriteUris = favoriteUris,
+                            historyByUri = historyByUri,
+                            onPlay = { item -> onPlayMedia(item, folderVideos, false) },
+                            onMore = { item ->
+                                actionTargetItem = item
+                                actionQueue = folderVideos
+                            }
+                        )
+                    }
                 }
 
                 is CollectionDrillIn.Playlist -> {

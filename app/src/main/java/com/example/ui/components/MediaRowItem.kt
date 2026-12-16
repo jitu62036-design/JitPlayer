@@ -202,13 +202,13 @@ fun CompactFolderRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val countLabel = remember(folder.name, folder.itemCount, folder.totalSizeBytes) {
-        val videoCount = folder.items.count { it.mediaType == MediaType.VIDEO }
-        val audioCount = folder.items.count { it.mediaType == MediaType.AUDIO }
+    val countLabel = remember(folder.name, folder.itemCount, folder.totalSizeBytes, folder.items) {
+        val videoItems = folder.items.filter { it.mediaType == MediaType.VIDEO }
+        val videoCount = videoItems.size
+        val videoSizeBytes = videoItems.sumOf { it.sizeBytes }
         buildList {
             if (videoCount > 0) add("$videoCount ${if (videoCount == 1) "video" else "videos"}")
-            if (audioCount > 0) add("$audioCount ${if (audioCount == 1) "song" else "songs"}")
-            if (folder.totalSizeBytes > 0L) add(FormatUtils.formatFileSize(folder.totalSizeBytes))
+            if (videoSizeBytes > 0L) add(FormatUtils.formatFileSize(videoSizeBytes))
         }.joinToString(" • ")
     }
 
@@ -247,7 +247,7 @@ fun CompactFolderRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = countLabel.ifBlank { "${folder.itemCount} files" },
+                text = countLabel.ifBlank { "0 videos" },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
