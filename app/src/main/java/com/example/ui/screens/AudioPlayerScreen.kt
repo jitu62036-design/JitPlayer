@@ -89,7 +89,22 @@ import com.example.ui.components.MediaThumbnail
 import com.example.util.ArtworkColorPalette
 import com.example.util.FormatUtils
 import com.example.util.findActivity
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import java.util.Locale
+
+private data class AudioPlayerUiSnapshot(
+    val currentItem: MediaItemModel? = null,
+    val queue: List<MediaItemModel> = emptyList(),
+    val currentQueueIndex: Int = -1,
+    val isPlaying: Boolean = false,
+    val durationMs: Long = 0L,
+    val playbackSpeed: Float = 1.0f,
+    val shuffleEnabled: Boolean = false,
+    val repeatMode: RepeatModeState = RepeatModeState.OFF,
+    val sleepTimerRemainingSec: Int? = null,
+    val sleepAfterCurrentTrack: Boolean = false
+)
 
 @Composable
 fun AudioPlayerScreen(
@@ -105,7 +120,24 @@ fun AudioPlayerScreen(
     onSwitchToVideo: () -> Unit,
     onCollapse: () -> Unit
 ) {
-    val uiState by controller.uiState.collectAsStateWithLifecycle()
+    val uiState by remember(controller) {
+        controller.uiState
+            .map { state ->
+                AudioPlayerUiSnapshot(
+                    currentItem = state.currentItem,
+                    queue = state.queue,
+                    currentQueueIndex = state.currentQueueIndex,
+                    isPlaying = state.isPlaying,
+                    durationMs = state.durationMs,
+                    playbackSpeed = state.playbackSpeed,
+                    shuffleEnabled = state.shuffleEnabled,
+                    repeatMode = state.repeatMode,
+                    sleepTimerRemainingSec = state.sleepTimerRemainingSec,
+                    sleepAfterCurrentTrack = state.sleepAfterCurrentTrack
+                )
+            }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = AudioPlayerUiSnapshot())
     val eqState by controller.audioEffects.state.collectAsStateWithLifecycle()
 
     var showMoreMenuSheet by remember { mutableStateOf(false) }
@@ -116,9 +148,6 @@ fun AudioPlayerScreen(
     var showSongDetailsDialog by remember { mutableStateOf(false) }
     var showAddToPlaylistDialog by remember { mutableStateOf(false) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
-
-    var isSeeking by remember { mutableStateOf(false) }
-    var scrubPositionMs by remember { mutableLongStateOf(0L) }
 
     BackHandler { onCollapse() }
 
@@ -137,13 +166,19 @@ fun AudioPlayerScreen(
     }
 
     val item = uiState.currentItem
-    val fullScreenGradient = Brush.verticalGradient(
-        colorStops = arrayOf(
-            0.0f to palette.backgroundTop,
-            0.48f to palette.backgroundMid,
-            1.0f to palette.backgroundBottom
+    val fullScreenGradient = remember(
+        palette.backgroundTop,
+        palette.backgroundMid,
+        palette.backgroundBottom
+    ) {
+        Brush.verticalGradient(
+            colorStops = arrayOf(
+                0.0f to palette.backgroundTop,
+                0.48f to palette.backgroundMid,
+                1.0f to palette.backgroundBottom
+            )
         )
-    )
+    }
 
     // Dedicated, 100% opaque full-screen container that completely conceals the Home screen beneath
     Box(
@@ -246,8 +281,8 @@ fun AudioPlayerScreen(
                     MediaThumbnail(
                         item = item,
                         cornerRadius = 24.dp,
-                        requestWidthPx = 720,
-                        requestHeightPx = 720,
+                        requestWidthPx = 1080,
+                        requestHeightPx = 1080,
                         contentScale = ContentScale.Fit,
                         useDefaultArtworkImageFallback = true,
                         modifier = Modifier.fillMaxSize()
@@ -360,46 +395,12 @@ fun AudioPlayerScreen(
 
             Spacer(Modifier.height(22.dp))
 
-            // Thin Minimal Seek Bar with small circular handle + elapsed/total timestamps
-            val safeDurationMs = uiState.durationMs.coerceAtLeast(1L)
-            val displayedPosMs = (if (isSeeking) scrubPositionMs else uiState.positionMs)
-                .coerceIn(0L, safeDurationMs)
-            val progressFraction = (displayedPosMs.toFloat() / safeDurationMs.toFloat()).coerceIn(0f, 1f)
-
-            MinimalArtworkSeekBar(
-                progress = progressFraction,
-                activeColor = palette.accentColor,
-                inactiveColor = palette.contentColor.copy(alpha = 0.22f),
-                thumbColor = palette.contentColor,
-                onSeekFractionChange = { frac ->
-                    isSeeking = true
-                    scrubPositionMs = (frac * safeDurationMs).toLong().coerceIn(0L, safeDurationMs)
-                },
-                onSeekCommit = { frac ->
-                    val target = (frac * safeDurationMs).toLong().coerceIn(0L, safeDurationMs)
-                    controller.seekTo(target)
-                    isSeeking = false
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("audio_seek_slider")
+            // Thin Minimal Seek Bar + timestamps isolated to prevent full-screen tick recompositions
+            AudioSeekSection(
+                controller = controller,
+                durationMs = uiState.durationMs,
+                palette = palette
             )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = FormatUtils.formatDuration(displayedPosMs),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = palette.secondaryContentColor
-                )
-                Text(
-                    text = FormatUtils.formatDuration(uiState.durationMs),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = palette.secondaryContentColor
-                )
-            }
 
             Spacer(Modifier.height(22.dp))
 
@@ -628,6 +629,63 @@ private fun StatusMicroPill(
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
         )
+    }
+}
+
+@Composable
+private fun AudioSeekSection(
+    controller: PlaybackController,
+    durationMs: Long,
+    palette: ArtworkColorPalette
+) {
+    val positionMs by remember(controller) {
+        controller.uiState
+            .map { it.positionMs }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = 0L)
+
+    var isSeeking by remember { mutableStateOf(false) }
+    var scrubPositionMs by remember { mutableLongStateOf(0L) }
+
+    val safeDurationMs = durationMs.coerceAtLeast(1L)
+    val displayedPosMs = (if (isSeeking) scrubPositionMs else positionMs).coerceIn(0L, safeDurationMs)
+    val progressFraction = (displayedPosMs.toFloat() / safeDurationMs.toFloat()).coerceIn(0f, 1f)
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        MinimalArtworkSeekBar(
+            progress = progressFraction,
+            activeColor = palette.accentColor,
+            inactiveColor = palette.contentColor.copy(alpha = 0.22f),
+            thumbColor = palette.contentColor,
+            onSeekFractionChange = { frac ->
+                isSeeking = true
+                scrubPositionMs = (frac * safeDurationMs).toLong().coerceIn(0L, safeDurationMs)
+            },
+            onSeekCommit = { frac ->
+                val target = (frac * safeDurationMs).toLong().coerceIn(0L, safeDurationMs)
+                controller.seekTo(target)
+                isSeeking = false
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("audio_seek_slider")
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = FormatUtils.formatDuration(displayedPosMs),
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.secondaryContentColor
+            )
+            Text(
+                text = FormatUtils.formatDuration(durationMs),
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.secondaryContentColor
+            )
+        }
     }
 }
 

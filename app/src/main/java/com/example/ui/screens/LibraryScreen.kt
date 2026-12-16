@@ -25,7 +25,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -56,16 +58,19 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -92,7 +97,14 @@ import com.example.ui.components.HomePillTabBar
 import com.example.ui.components.MediaActionBottomSheet
 import com.example.ui.components.RenameMediaDialog
 import com.example.ui.theme.JitPlayBlue
+import com.example.util.MediaThumbnailRequest
+import com.example.util.RefreshRateManager
 import com.example.viewmodel.AuraViewModel
+import coil.Coil
+import coil.request.ImageRequest
+import coil.size.Precision
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 private sealed interface CollectionDrillIn {
     data class Folder(val folder: MediaFolder) : CollectionDrillIn
@@ -134,6 +146,11 @@ fun LibraryScreen(
     var deleteTargetItem by remember { mutableStateOf<MediaItemModel?>(null) }
     var addToPlaylistItem by remember { mutableStateOf<MediaItemModel?>(null) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
+
+    val videosListState = rememberLazyListState()
+    val songsListState = rememberLazyListState()
+    val playlistsListState = rememberLazyListState()
+    val foldersListState = rememberLazyListState()
 
     BackHandler(enabled = drillIn != null || searchExpanded) {
         when {
@@ -535,6 +552,7 @@ fun LibraryScreen(
                         } else {
                             CompactMediaList(
                                 items = filteredVideos,
+                                listState = videosListState,
                                 currentlyPlayingUri = currentlyPlayingUri,
                                 favoriteUris = favoriteUris,
                                 historyByUri = historyByUri,
@@ -575,6 +593,7 @@ fun LibraryScreen(
                         } else {
                             CompactMediaList(
                                 items = filteredSongs,
+                                listState = songsListState,
                                 currentlyPlayingUri = currentlyPlayingUri,
                                 favoriteUris = favoriteUris,
                                 historyByUri = historyByUri,
@@ -589,6 +608,7 @@ fun LibraryScreen(
 
                     HomeTab.PLAYLISTS -> {
                         LazyColumn(
+                            state = playlistsListState,
                             contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
@@ -697,10 +717,15 @@ fun LibraryScreen(
                             )
                         } else {
                             LazyColumn(
+                                state = foldersListState,
                                 contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
                                 modifier = Modifier.fillMaxSize()
                             ) {
-                                items(filteredFolders, key = { "${it.name}|${it.path}" }) { folder ->
+                                items(
+                                    items = filteredFolders,
+                                    key = { "${it.name}|${it.path}" },
+                                    contentType = { "folder_row" }
+                                ) { folder ->
                                     CompactFolderRow(
                                         folder = folder,
                                         onClick = { drillIn = CollectionDrillIn.Folder(folder) }
@@ -786,13 +811,56 @@ private fun CompactMediaList(
     favoriteUris: Set<String>,
     historyByUri: Map<String, PlaybackHistoryEntity>,
     onPlay: (MediaItemModel) -> Unit,
-    onMore: (MediaItemModel) -> Unit
+    onMore: (MediaItemModel) -> Unit,
+    listState: LazyListState = rememberLazyListState()
 ) {
+    val context = LocalContext.current
+    val isPowerConstrained by RefreshRateManager.isPowerConstrained.collectAsStateWithLifecycle()
+
+    // Prefetch only the next few upcoming items when idle so currently visible thumbnails get 100% priority
+    LaunchedEffect(listState, items, isPowerConstrained) {
+        if (items.isEmpty() || isPowerConstrained) return@LaunchedEffect
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            listState.isScrollInProgress to lastVisible
+        }
+            .distinctUntilChanged()
+            .collect { (scrolling, lastVisible) ->
+                if (scrolling || lastVisible < 0) return@collect
+                delay(120L)
+                val endIdx = (lastVisible + 4).coerceAtMost(items.lastIndex)
+                val loader = Coil.imageLoader(context)
+                for (idx in (lastVisible + 1)..endIdx) {
+                    val item = items[idx]
+                    val isVideo = item.mediaType == MediaType.VIDEO
+                    val req = ImageRequest.Builder(context)
+                        .data(
+                            MediaThumbnailRequest(
+                                uri = item.uri,
+                                mediaType = item.mediaType,
+                                albumArtUri = item.albumArtUri,
+                                widthPx = if (isVideo) 640 else 280,
+                                heightPx = if (isVideo) 360 else 280
+                            )
+                        )
+                        .precision(Precision.INEXACT)
+                        .build()
+                    loader.enqueue(req)
+                }
+            }
+    }
+
     LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(top = 2.dp, bottom = 24.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        items(items, key = { it.id + it.uri }) { item ->
+        items(
+            items = items,
+            key = { it.id + it.uri },
+            contentType = { it.mediaType.name }
+        ) { item ->
             val hist = historyByUri[item.uri]
             val progress = if (hist != null && hist.durationMs > 0L) {
                 (hist.lastPositionMs.toFloat() / hist.durationMs.toFloat()).coerceIn(0f, 1f)

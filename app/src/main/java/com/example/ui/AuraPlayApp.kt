@@ -62,7 +62,16 @@ import com.example.ui.screens.VideoPlayerScreen
 import com.example.ui.theme.AuraPlayTheme
 import com.example.util.findActivity
 import com.example.viewmodel.AuraViewModel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import java.util.Locale
+
+private data class RootPlaybackSnapshot(
+    val currentItem: MediaItemModel? = null,
+    val isPlaying: Boolean = false,
+    val repeatMode: com.example.data.model.RepeatModeState = com.example.data.model.RepeatModeState.OFF,
+    val isBackgroundAudioMode: Boolean = false
+)
 
 const val ROUTE_HOME = "home"
 const val ROUTE_SETTINGS = "settings"
@@ -129,14 +138,25 @@ private fun AuraPlayRootContent(
 ) {
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
-    val playbackState by viewModel.playbackController.uiState.collectAsStateWithLifecycle()
+    val playbackSnapshot by remember(viewModel.playbackController) {
+        viewModel.playbackController.uiState
+            .map { state ->
+                RootPlaybackSnapshot(
+                    currentItem = state.currentItem,
+                    isPlaying = state.isPlaying,
+                    repeatMode = state.repeatMode,
+                    isBackgroundAudioMode = state.isBackgroundAudioMode
+                )
+            }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = RootPlaybackSnapshot())
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val favoriteUris by viewModel.favoriteUris.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
 
     val artworkPalette = rememberSynchronizedArtworkPalette(
-        item = playbackState.currentItem,
+        item = playbackSnapshot.currentItem,
         dynamicArtworkColorsEnabled = settings.dynamicArtworkColors
     )
 
@@ -300,31 +320,43 @@ private fun AuraPlayRootContent(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             contentWindowInsets = WindowInsets.navigationBars,
             bottomBar = {
-                val showMiniPlayer = playbackState.currentItem != null &&
+                val activeMiniItem = playbackSnapshot.currentItem
+                val showMiniPlayer = activeMiniItem != null &&
                     activePlayer == ActiveFullScreenPlayer.NONE
                 AnimatedVisibility(
                     visible = showMiniPlayer,
-                    enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                    exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+                    enter = slideInVertically(
+                        animationSpec = tween(durationMillis = 220),
+                        initialOffsetY = { it }
+                    ) + fadeIn(animationSpec = tween(durationMillis = 160)),
+                    exit = slideOutVertically(
+                        animationSpec = tween(durationMillis = 180),
+                        targetOffsetY = { it }
+                    ) + fadeOut(animationSpec = tween(durationMillis = 140))
                 ) {
-                    MiniPlayerBar(
-                        playbackState = playbackState,
-                        palette = artworkPalette,
-                        onExpand = {
-                            activePlayer = if (
-                                playbackState.currentItem?.mediaType == MediaType.VIDEO &&
-                                !playbackState.isBackgroundAudioMode
-                            ) {
-                                ActiveFullScreenPlayer.VIDEO
-                            } else {
-                                ActiveFullScreenPlayer.AUDIO
-                            }
-                        },
-                        onToggleRepeat = { viewModel.playbackController.cycleRepeatMode() },
-                        onPrevious = { viewModel.playbackController.skipPrevious() },
-                        onTogglePlay = { viewModel.playbackController.togglePlayPause() },
-                        onNext = { viewModel.playbackController.skipNext() }
-                    )
+                    if (activeMiniItem != null) {
+                        MiniPlayerBar(
+                            currentItem = activeMiniItem,
+                            isPlaying = playbackSnapshot.isPlaying,
+                            repeatMode = playbackSnapshot.repeatMode,
+                            controller = viewModel.playbackController,
+                            palette = artworkPalette,
+                            onExpand = {
+                                activePlayer = if (
+                                    activeMiniItem.mediaType == MediaType.VIDEO &&
+                                    !playbackSnapshot.isBackgroundAudioMode
+                                ) {
+                                    ActiveFullScreenPlayer.VIDEO
+                                } else {
+                                    ActiveFullScreenPlayer.AUDIO
+                                }
+                            },
+                            onToggleRepeat = { viewModel.playbackController.cycleRepeatMode() },
+                            onPrevious = { viewModel.playbackController.skipPrevious() },
+                            onTogglePlay = { viewModel.playbackController.togglePlayPause() },
+                            onNext = { viewModel.playbackController.skipNext() }
+                        )
+                    }
                 }
             }
         ) { innerPadding ->
@@ -342,7 +374,7 @@ private fun AuraPlayRootContent(
                     composable(ROUTE_HOME) {
                         LibraryScreen(
                             viewModel = viewModel,
-                            currentlyPlayingUri = playbackState.currentItem?.uri,
+                            currentlyPlayingUri = playbackSnapshot.currentItem?.uri,
                             hasMediaPermission = hasMediaPermission,
                             permissionDenied = !hasMediaPermission && (hasDeniedPermissionInSession || settings.hasPromptedMediaPermission),
                             onRequestMediaPermission = {
@@ -381,7 +413,7 @@ private fun AuraPlayRootContent(
                     composable(ROUTE_VAULT) {
                         VaultScreen(
                             viewModel = viewModel,
-                            currentlyPlayingUri = playbackState.currentItem?.uri,
+                            currentlyPlayingUri = playbackSnapshot.currentItem?.uri,
                             onBack = { navController.popBackStack() },
                             onImportMediaToVault = { importVaultLauncher.launch(arrayOf("video/*", "audio/*")) },
                             onPlayVaultMedia = { item, queue -> launchPlayback(item, queue, false) }
@@ -394,8 +426,8 @@ private fun AuraPlayRootContent(
         // Full-Screen Video Player Overlay
         AnimatedVisibility(
             visible = activePlayer == ActiveFullScreenPlayer.VIDEO,
-            enter = fadeIn(),
-            exit = fadeOut()
+            enter = fadeIn(animationSpec = tween(durationMillis = 180)),
+            exit = fadeOut(animationSpec = tween(durationMillis = 160))
         ) {
             VideoPlayerScreen(
                 controller = viewModel.playbackController,
@@ -409,15 +441,15 @@ private fun AuraPlayRootContent(
         AnimatedVisibility(
             visible = activePlayer == ActiveFullScreenPlayer.AUDIO && !isInPipMode,
             enter = slideInVertically(
-                animationSpec = tween(durationMillis = 300),
-                initialOffsetY = { it }
-            ) + fadeIn(animationSpec = tween(durationMillis = 200)),
-            exit = slideOutVertically(
                 animationSpec = tween(durationMillis = 260),
+                initialOffsetY = { it }
+            ) + fadeIn(animationSpec = tween(durationMillis = 180)),
+            exit = slideOutVertically(
+                animationSpec = tween(durationMillis = 220),
                 targetOffsetY = { it }
-            ) + fadeOut(animationSpec = tween(durationMillis = 180))
+            ) + fadeOut(animationSpec = tween(durationMillis = 150))
         ) {
-            val currentItem = playbackState.currentItem
+            val currentItem = playbackSnapshot.currentItem
             AudioPlayerScreen(
                 controller = viewModel.playbackController,
                 palette = artworkPalette,

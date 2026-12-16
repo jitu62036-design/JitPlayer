@@ -106,8 +106,8 @@ fun PlayerMoreOptionsSheet(
                     MediaThumbnail(
                         item = item,
                         cornerRadius = 10.dp,
-                        requestWidthPx = 140,
-                        requestHeightPx = 140,
+                        requestWidthPx = 220,
+                        requestHeightPx = 220,
                         useDefaultArtworkImageFallback = true,
                         modifier = Modifier.size(46.dp)
                     )

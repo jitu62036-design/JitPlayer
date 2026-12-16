@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import com.example.data.model.MediaType
 import com.example.ui.AuraPlayApp
 import com.example.updater.UpdateNotificationManager
+import com.example.util.RefreshRateManager
 import com.example.viewmodel.AuraViewModel
 
 class MainActivity : ComponentActivity() {
@@ -26,10 +27,12 @@ class MainActivity : ComponentActivity() {
     private var isInPipMode by mutableStateOf(false)
     private var externalMediaUri by mutableStateOf<Uri?>(null)
     private var triggerUpdateNow by mutableStateOf(false)
+    private var refreshRateManager: RefreshRateManager? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        refreshRateManager = RefreshRateManager(this).also { it.attach() }
         handleIncomingIntent(intent)
 
         setContent {
@@ -42,6 +45,17 @@ class MainActivity : ComponentActivity() {
                 onUpdateTriggerConsumed = { triggerUpdateNow = false }
             )
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshRateManager?.applyOptimalRefreshRate()
+    }
+
+    override fun onDestroy() {
+        refreshRateManager?.detach()
+        refreshRateManager = null
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {

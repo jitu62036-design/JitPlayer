@@ -10,6 +10,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.example.data.model.MediaItemModel
+import com.example.data.model.MediaType
 import com.example.util.ArtworkColorPalette
 import com.example.util.ArtworkPaletteExtractor
 import com.example.util.MediaThumbnailFetcher
@@ -53,14 +54,15 @@ fun rememberSynchronizedArtworkPalette(
         }
 
         val extracted = withContext(Dispatchers.Default) {
+            val isVideo = item.mediaType == MediaType.VIDEO
             val bitmap = MediaThumbnailFetcher.loadThumbnailBitmap(
                 context = context,
                 request = MediaThumbnailRequest(
                     uri = item.uri,
                     mediaType = item.mediaType,
                     albumArtUri = item.albumArtUri,
-                    widthPx = 144,
-                    heightPx = 144
+                    widthPx = if (isVideo) 640 else 240,
+                    heightPx = if (isVideo) 360 else 240
                 )
             )
             if (bitmap != null) {

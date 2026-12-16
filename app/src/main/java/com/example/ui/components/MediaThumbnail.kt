@@ -21,29 +21,33 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.R
 import com.example.data.model.MediaItemModel
 import com.example.data.model.MediaType
 import com.example.util.MediaThumbnailRequest
 
 /**
- * Renders a rounded local video preview frame or embedded audio album artwork via Coil,
- * falling back cleanly to a minimal default icon or bundled default music artwork when unavailable.
+ * Renders a rounded local video preview frame or embedded audio album artwork via Coil with
+ * [FilterQuality.High] scaling, falling back cleanly to a minimal default icon or bundled
+ * default music artwork when unavailable.
  */
 @Composable
 fun MediaThumbnail(
     item: MediaItemModel,
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 10.dp,
-    requestWidthPx: Int = if (item.mediaType == MediaType.VIDEO) 320 else 220,
-    requestHeightPx: Int = if (item.mediaType == MediaType.VIDEO) 180 else 220,
+    requestWidthPx: Int = if (item.mediaType == MediaType.VIDEO) 640 else 280,
+    requestHeightPx: Int = if (item.mediaType == MediaType.VIDEO) 360 else 280,
     fallbackIconSize: Dp = 24.dp,
     contentScale: ContentScale = ContentScale.Crop,
     useDefaultArtworkImageFallback: Boolean = false,
@@ -63,11 +67,14 @@ fun MediaThumbnail(
                     heightPx = requestHeightPx
                 )
             )
-            .crossfade(160)
+            .precision(Precision.INEXACT)
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .diskCachePolicy(CachePolicy.ENABLED)
+            .crossfade(100)
             .build()
     }
 
-    val shape = RoundedCornerShape(cornerRadius)
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     val fallbackBg = remember(item.mediaType) {
         if (item.mediaType == MediaType.VIDEO) {
             Brush.linearGradient(listOf(Color(0xFF171E31), Color(0xFF0E121D)))
@@ -108,8 +115,9 @@ fun MediaThumbnail(
             model = model,
             contentDescription = item.title,
             contentScale = contentScale,
-            onSuccess = { loadedSuccessfully = true },
-            onError = { loadedSuccessfully = false },
+            filterQuality = FilterQuality.High,
+            onSuccess = { if (!loadedSuccessfully) loadedSuccessfully = true },
+            onError = { if (loadedSuccessfully) loadedSuccessfully = false },
             modifier = Modifier.fillMaxSize()
         )
 

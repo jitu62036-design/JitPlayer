@@ -53,9 +53,23 @@ class AuraPlayApplication : Application(), ImageLoaderFactory {
         }.onFailure { err ->
             CrashDiagnostics.recordNonFatal(this, "AuraPlayApplication.updaterInit", err)
         }
+
+        // Purge previously cached low-resolution v1 thumbnails once in the background
+        Thread {
+            MediaThumbnailFetcher.purgeLegacyCachesIfNeeded(applicationContext)
+        }.apply {
+            isDaemon = true
+            name = "jitplay-cache-migrate"
+            start()
+        }
     }
 
     override fun newImageLoader(): ImageLoader {
+        val am = getSystemService(ACTIVITY_SERVICE) as? android.app.ActivityManager
+        val isLowRam = am?.isLowRamDevice == true
+        val memFraction = if (isLowRam) 0.12 else 0.20
+        val diskBytes = if (isLowRam) 32L * 1024L * 1024L else 64L * 1024L * 1024L
+
         return ImageLoader.Builder(this)
             .components {
                 add(MediaThumbnailKeyer())
@@ -63,16 +77,17 @@ class AuraPlayApplication : Application(), ImageLoaderFactory {
             }
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(0.15) // Cap image cache to 15% of app heap to prevent thumbnail OOMs
+                    .maxSizePercent(memFraction)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
-                    .directory(File(cacheDir, "image_cache"))
-                    .maxSizeBytes(40L * 1024L * 1024L) // 40 MB disk cache ceiling
+                    .directory(File(cacheDir, "image_cache_v2"))
+                    .maxSizeBytes(diskBytes)
                     .build()
             }
-            .allowRgb565(true)
+            .bitmapFactoryMaxParallelism(if (isLowRam) 2 else 4)
+            .allowRgb565(false) // ARGB_8888 prevents gradient banding and keeps artwork/thumbnails crisp
             .crossfade(false)
             .respectCacheHeaders(false)
             .build()

@@ -201,6 +201,8 @@ fun MediaActionBottomSheet(
                 MediaThumbnail(
                     item = item,
                     cornerRadius = 10.dp,
+                    requestWidthPx = if (item.mediaType == MediaType.VIDEO) 480 else 240,
+                    requestHeightPx = if (item.mediaType == MediaType.VIDEO) 270 else 240,
                     modifier = Modifier.size(48.dp)
                 )
                 Column(modifier = Modifier.weight(1f)) {

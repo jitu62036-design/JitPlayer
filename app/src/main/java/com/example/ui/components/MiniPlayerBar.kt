@@ -29,6 +29,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,18 +41,26 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.MediaItemModel
 import com.example.data.model.RepeatModeState
-import com.example.player.PlaybackUiState
+import com.example.player.PlaybackController
 import com.example.util.ArtworkColorPalette
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /**
  * Persistent bottom mini player synchronized with the full-screen audio player's animated
  * [ArtworkColorPalette], adapting its surface gradient, accent progress bar, and playback
  * control highlights smoothly whenever the active song changes.
+ * Progress ticks are scoped exclusively to [MiniPlayerProgressBar] to avoid root recompositions.
  */
 @Composable
 fun MiniPlayerBar(
-    playbackState: PlaybackUiState,
+    currentItem: MediaItemModel,
+    isPlaying: Boolean,
+    repeatMode: RepeatModeState,
+    controller: PlaybackController,
     palette: ArtworkColorPalette,
     onExpand: () -> Unit,
     onToggleRepeat: () -> Unit,
@@ -59,11 +69,9 @@ fun MiniPlayerBar(
     onNext: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val item = playbackState.currentItem ?: return
-
-    val progress = if (playbackState.durationMs > 0L) {
-        (playbackState.positionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f)
-    } else 0f
+    val containerBrush = remember(palette.containerColor, palette.containerEndColor) {
+        Brush.horizontalGradient(listOf(palette.containerColor, palette.containerEndColor))
+    }
 
     Box(
         modifier = modifier
@@ -79,11 +87,7 @@ fun MiniPlayerBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(palette.containerColor, palette.containerEndColor)
-                    )
-                )
+                .background(containerBrush)
                 .border(
                     width = 0.75.dp,
                     color = palette.accentColor.copy(alpha = 0.22f),
@@ -99,12 +103,12 @@ fun MiniPlayerBar(
                         .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Artwork / Video Thumbnail
+                    // Sharp Artwork / Video Thumbnail
                     MediaThumbnail(
-                        item = item,
+                        item = currentItem,
                         cornerRadius = 10.dp,
-                        requestWidthPx = 160,
-                        requestHeightPx = 160,
+                        requestWidthPx = 240,
+                        requestHeightPx = 240,
                         fallbackIconSize = 20.dp,
                         useDefaultArtworkImageFallback = true,
                         modifier = Modifier.size(46.dp)
@@ -118,7 +122,7 @@ fun MiniPlayerBar(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
-                            text = item.title,
+                            text = currentItem.title,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = palette.contentColor,
@@ -126,8 +130,8 @@ fun MiniPlayerBar(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = item.artist.ifBlank {
-                                item.folderName.ifBlank { item.displayName }
+                            text = currentItem.artist.ifBlank {
+                                currentItem.folderName.ifBlank { currentItem.displayName }
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.secondaryContentColor,
@@ -139,7 +143,7 @@ fun MiniPlayerBar(
                     Spacer(Modifier.width(4.dp))
 
                     // Repeat button
-                    val repeatActive = playbackState.repeatMode != RepeatModeState.OFF
+                    val repeatActive = repeatMode != RepeatModeState.OFF
                     Box(
                         modifier = Modifier
                             .size(36.dp)
@@ -149,7 +153,7 @@ fun MiniPlayerBar(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = if (playbackState.repeatMode == RepeatModeState.ONE) {
+                            imageVector = if (repeatMode == RepeatModeState.ONE) {
                                 Icons.Rounded.RepeatOne
                             } else {
                                 Icons.Rounded.Repeat
@@ -194,8 +198,8 @@ fun MiniPlayerBar(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = if (playbackState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
+                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (isPlaying) "Pause" else "Play",
                             tint = palette.contentColor,
                             modifier = Modifier.size(24.dp)
                         )
@@ -219,17 +223,39 @@ fun MiniPlayerBar(
                     }
                 }
 
-                // Playback progress indicator
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp),
-                    color = palette.accentColor,
-                    trackColor = palette.contentColor.copy(alpha = 0.14f),
-                    strokeCap = StrokeCap.Round
+                MiniPlayerProgressBar(
+                    controller = controller,
+                    accentColor = palette.accentColor,
+                    trackColor = palette.contentColor.copy(alpha = 0.14f)
                 )
             }
         }
     }
+}
+
+@Composable
+private fun MiniPlayerProgressBar(
+    controller: PlaybackController,
+    accentColor: Color,
+    trackColor: Color
+) {
+    val progress by remember(controller) {
+        controller.uiState
+            .map { state ->
+                if (state.durationMs > 0L) {
+                    (state.positionMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
+                } else 0f
+            }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = 0f)
+
+    LinearProgressIndicator(
+        progress = { progress },
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(3.dp),
+        color = accentColor,
+        trackColor = trackColor,
+        strokeCap = StrokeCap.Round
+    )
 }

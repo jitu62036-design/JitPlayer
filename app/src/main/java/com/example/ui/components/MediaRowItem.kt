@@ -27,6 +27,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,12 +68,12 @@ fun CompactMediaRow(
             .padding(start = 16.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Rounded video preview thumbnail or embedded audio album artwork
+        // Rounded high-res video preview thumbnail or embedded audio album artwork
         MediaThumbnail(
             item = item,
             cornerRadius = 10.dp,
-            requestWidthPx = if (isVideo) 320 else 180,
-            requestHeightPx = if (isVideo) 180 else 180,
+            requestWidthPx = if (isVideo) 640 else 280,
+            requestHeightPx = if (isVideo) 360 else 280,
             fallbackIconSize = if (isVideo) 24.dp else 22.dp,
             modifier = if (isVideo) {
                 Modifier.size(width = 106.dp, height = 60.dp)
@@ -140,21 +141,31 @@ fun CompactMediaRow(
                 )
             }
 
-            val metaParts = buildList {
-                if (!isVideo) {
-                    if (item.artist.isNotBlank()) add(item.artist)
-                    if (item.durationMs > 0L) add(FormatUtils.formatDuration(item.durationMs))
-                    if (item.sizeBytes > 0L) add(FormatUtils.formatFileSize(item.sizeBytes))
-                } else {
-                    if (item.resolution.isNotBlank()) add(item.resolution)
-                    if (item.sizeBytes > 0L) add(FormatUtils.formatFileSize(item.sizeBytes))
-                    if (item.folderName.isNotBlank()) add(item.folderName)
-                }
+            val metaText = remember(
+                item.uri,
+                isVideo,
+                item.artist,
+                item.durationMs,
+                item.sizeBytes,
+                item.resolution,
+                item.folderName
+            ) {
+                buildList {
+                    if (!isVideo) {
+                        if (item.artist.isNotBlank()) add(item.artist)
+                        if (item.durationMs > 0L) add(FormatUtils.formatDuration(item.durationMs))
+                        if (item.sizeBytes > 0L) add(FormatUtils.formatFileSize(item.sizeBytes))
+                    } else {
+                        if (item.resolution.isNotBlank()) add(item.resolution)
+                        if (item.sizeBytes > 0L) add(FormatUtils.formatFileSize(item.sizeBytes))
+                        if (item.folderName.isNotBlank()) add(item.folderName)
+                    }
+                }.joinToString(" • ")
             }
 
-            if (metaParts.isNotEmpty()) {
+            if (metaText.isNotEmpty()) {
                 Text(
-                    text = metaParts.joinToString(" • "),
+                    text = metaText,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -191,13 +202,15 @@ fun CompactFolderRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val videoCount = folder.items.count { it.mediaType == MediaType.VIDEO }
-    val audioCount = folder.items.count { it.mediaType == MediaType.AUDIO }
-    val countLabel = buildList {
-        if (videoCount > 0) add("$videoCount ${if (videoCount == 1) "video" else "videos"}")
-        if (audioCount > 0) add("$audioCount ${if (audioCount == 1) "song" else "songs"}")
-        if (folder.totalSizeBytes > 0L) add(FormatUtils.formatFileSize(folder.totalSizeBytes))
-    }.joinToString(" • ")
+    val countLabel = remember(folder.name, folder.itemCount, folder.totalSizeBytes) {
+        val videoCount = folder.items.count { it.mediaType == MediaType.VIDEO }
+        val audioCount = folder.items.count { it.mediaType == MediaType.AUDIO }
+        buildList {
+            if (videoCount > 0) add("$videoCount ${if (videoCount == 1) "video" else "videos"}")
+            if (audioCount > 0) add("$audioCount ${if (audioCount == 1) "song" else "songs"}")
+            if (folder.totalSizeBytes > 0L) add(FormatUtils.formatFileSize(folder.totalSizeBytes))
+        }.joinToString(" • ")
+    }
 
     Row(
         modifier = modifier
@@ -271,8 +284,8 @@ fun CompactPlaylistRow(
             MediaThumbnail(
                 item = coverItem,
                 cornerRadius = 10.dp,
-                requestWidthPx = 160,
-                requestHeightPx = 160,
+                requestWidthPx = 240,
+                requestHeightPx = 240,
                 fallbackIconSize = 22.dp,
                 modifier = Modifier.size(48.dp)
             )

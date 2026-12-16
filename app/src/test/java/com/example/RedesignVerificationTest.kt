@@ -8,9 +8,11 @@ import com.example.ui.ROUTE_SETTINGS
 import com.example.ui.ROUTE_VAULT
 import com.example.util.ArtworkColorPalette
 import com.example.util.ArtworkPaletteExtractor
+import com.example.util.DisplayModeSpec
 import com.example.util.MediaThumbnailFetcher
 import com.example.util.MediaThumbnailRequest
 import com.example.util.MiniPlayerPalette
+import com.example.util.RefreshRateManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -88,9 +90,93 @@ class RedesignVerificationTest {
 
     @Test
     fun thumbnailRequest_generatesUniqueCacheKeys() {
-        val videoReq = MediaThumbnailRequest("content://media/external/video/1", MediaType.VIDEO, null, 320, 180)
-        val audioReq = MediaThumbnailRequest("content://media/external/audio/1", MediaType.AUDIO, "content://art/1", 180, 180)
+        val videoReq = MediaThumbnailRequest("content://media/external/video/1", MediaType.VIDEO, null, 640, 360)
+        val audioReq = MediaThumbnailRequest("content://media/external/audio/1", MediaType.AUDIO, "content://art/1", 280, 280)
         assertNotEquals(videoReq.cacheKey, audioReq.cacheKey)
+        assertTrue(videoReq.cacheKey.startsWith("v2|"))
+    }
+
+    @Test
+    fun videoThumbnailTargetDimensions_enforceMin480x270AndPreserveAspectRatio() {
+        // 1080p landscape -> 640x360 (>= 480x270, exact 16:9)
+        val (w16x9, h16x9) = MediaThumbnailFetcher.computeTargetDimensions(1920, 1080, 640, 360)
+        assertTrue(w16x9 >= 480 && h16x9 >= 270)
+        assertEquals(16f / 9f, w16x9.toFloat() / h16x9.toFloat(), 0.03f)
+
+        // Portrait 1080x1920 -> preserves portrait aspect ratio (360x640), never stretched to landscape
+        val (wPort, hPort) = MediaThumbnailFetcher.computeTargetDimensions(1080, 1920, 640, 360)
+        assertTrue("Expected portrait height > width, got ${wPort}x$hPort", hPort > wPort)
+        assertTrue(hPort >= 480)
+        assertEquals(9f / 16f, wPort.toFloat() / hPort.toFloat(), 0.03f)
+
+        // Low-res 320x180 source -> never artificially upscaled
+        val (wLow, hLow) = MediaThumbnailFetcher.computeTargetDimensions(320, 180, 640, 360)
+        assertEquals(320, wLow)
+        assertEquals(180, hLow)
+    }
+
+    @Test
+    fun videoFrameClarity_rejectsBlackAndBlankFramesAndSelectsClearFrames() {
+        val blackFrame = MediaThumbnailFetcher.evaluateLumaAndVariance(meanLuma = 3.5, variance = 8.0)
+        assertFalse(blackFrame.isClear)
+
+        val flatBlankFrame = MediaThumbnailFetcher.evaluateLumaAndVariance(meanLuma = 128.0, variance = 10.0)
+        assertFalse(flatBlankFrame.isClear)
+
+        val detailedFrame = MediaThumbnailFetcher.evaluateLumaAndVariance(meanLuma = 96.0, variance = 1250.0)
+        assertTrue(detailedFrame.isClear)
+        assertTrue(detailedFrame.clarityScore > blackFrame.clarityScore)
+        assertTrue(detailedFrame.clarityScore > flatBlankFrame.clarityScore)
+
+        val candidates = MediaThumbnailFetcher.buildCandidateTimestampsUs(60_000L)
+        assertTrue(candidates.size >= 3)
+        assertFalse(candidates.first() == 0L)
+    }
+
+    @Test
+    fun refreshRateSelector_picksHighestSupportedModeAndRespectsBatteryAndThermal() {
+        val modes = listOf(
+            DisplayModeSpec(modeId = 1, width = 1080, height = 2400, refreshRateHz = 60f),
+            DisplayModeSpec(modeId = 2, width = 1080, height = 2400, refreshRateHz = 90f),
+            DisplayModeSpec(modeId = 3, width = 1080, height = 2400, refreshRateHz = 120f),
+            DisplayModeSpec(modeId = 4, width = 1440, height = 3200, refreshRateHz = 144f)
+        )
+
+        // Picks highest matching resolution refresh rate (120Hz -> modeId 3)
+        assertEquals(
+            3,
+            RefreshRateManager.selectPreferredDisplayModeId(
+                modes = modes,
+                currentWidth = 1080,
+                currentHeight = 2400,
+                isBatterySaver = false,
+                isThermalThrottled = false
+            )
+        )
+
+        // Respects Battery Saver -> yields to system default (0)
+        assertEquals(
+            0,
+            RefreshRateManager.selectPreferredDisplayModeId(
+                modes = modes,
+                currentWidth = 1080,
+                currentHeight = 2400,
+                isBatterySaver = true,
+                isThermalThrottled = false
+            )
+        )
+
+        // Respects Thermal Throttling -> yields to system default (0)
+        assertEquals(
+            0,
+            RefreshRateManager.selectPreferredDisplayModeId(
+                modes = modes,
+                currentWidth = 1080,
+                currentHeight = 2400,
+                isBatterySaver = false,
+                isThermalThrottled = true
+            )
+        )
     }
 
     @Test
