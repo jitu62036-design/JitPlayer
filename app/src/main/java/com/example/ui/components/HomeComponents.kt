@@ -1,0 +1,403 @@
+package com.example.ui.components
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DriveFileRenameOutline
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.data.local.PlaylistEntity
+import com.example.data.model.HomeTab
+import com.example.data.model.MediaItemModel
+import com.example.data.model.MediaType
+import com.example.ui.theme.JitPlayBlue
+import com.example.ui.theme.PillInactiveDark
+import com.example.ui.theme.PillInactiveLight
+import com.example.ui.theme.PillInactiveTextDark
+import com.example.ui.theme.PillInactiveTextLight
+import com.example.util.FormatUtils
+
+private data class HomeTabSpec(
+    val tab: HomeTab,
+    val labelRes: Int,
+    val icon: ImageVector
+)
+
+/**
+ * Horizontal rounded pill navigation tabs: Videos, Songs, Playlists, Folders.
+ * Selected tab uses JitPlay Blue with white icon & text; inactive tabs use a sleek dark surface
+ * with muted gray icon & text. Adapts gracefully to compact phones, large fonts, and wide tablets
+ * without clipping or overlapping.
+ */
+@Composable
+fun HomePillTabBar(
+    selectedTab: HomeTab,
+    onSelectTab: (HomeTab) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tabs = remember {
+        listOf(
+            HomeTabSpec(HomeTab.VIDEOS, R.string.nav_videos, Icons.Rounded.PlayCircle),
+            HomeTabSpec(HomeTab.SONGS, R.string.nav_songs, Icons.Rounded.MusicNote),
+            HomeTabSpec(HomeTab.PLAYLISTS, R.string.tab_playlists, Icons.AutoMirrored.Rounded.QueueMusic),
+            HomeTabSpec(HomeTab.FOLDERS, R.string.tab_folders, Icons.Rounded.Folder)
+        )
+    }
+
+    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val inactiveBg = if (isDarkTheme) PillInactiveDark else PillInactiveLight
+    val inactiveFg = if (isDarkTheme) PillInactiveTextDark else PillInactiveTextLight
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp)
+    ) {
+        val compactScreen = maxWidth < 380.dp
+        val pillHorizontalPadding = if (compactScreen) 9.dp else 12.dp
+        val tabSpacing = if (compactScreen) 6.dp else 8.dp
+        val iconSize = if (compactScreen) 15.dp else 16.dp
+        val labelSize = if (compactScreen) 12.sp else 13.sp
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp)
+                .widthIn(min = (maxWidth - 24.dp).coerceAtLeast(0.dp)),
+            horizontalArrangement = Arrangement.spacedBy(tabSpacing, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            tabs.forEach { spec ->
+                val selected = selectedTab == spec.tab
+                val bgColor by animateColorAsState(
+                    targetValue = if (selected) JitPlayBlue else inactiveBg,
+                    animationSpec = tween(durationMillis = 200),
+                    label = "pill_bg_${spec.tab.name}"
+                )
+                val fgColor by animateColorAsState(
+                    targetValue = if (selected) Color.White else inactiveFg,
+                    animationSpec = tween(durationMillis = 200),
+                    label = "pill_fg_${spec.tab.name}"
+                )
+
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(bgColor)
+                        .clickable { onSelectTab(spec.tab) }
+                        .padding(horizontal = pillHorizontalPadding, vertical = 9.dp)
+                        .testTag("home_tab_${spec.tab.name.lowercase()}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = spec.icon,
+                        contentDescription = null,
+                        tint = fgColor,
+                        modifier = Modifier.size(iconSize)
+                    )
+                    Text(
+                        text = stringResource(spec.labelRes),
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontSize = labelSize,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                        ),
+                        color = fgColor,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MediaActionBottomSheet(
+    item: MediaItemModel,
+    isFavorite: Boolean,
+    onDismiss: () -> Unit,
+    onPlay: () -> Unit,
+    onPlayBackgroundAudio: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onAddToPlaylist: () -> Unit,
+    onRename: () -> Unit,
+    onShare: () -> Unit,
+    onMoveToVault: () -> Unit,
+    onDelete: () -> Unit
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(bottom = 10.dp)
+            ) {
+                MediaThumbnail(
+                    item = item,
+                    cornerRadius = 10.dp,
+                    modifier = Modifier.size(48.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = listOfNotNull(
+                            item.resolution.takeIf { it.isNotBlank() },
+                            item.sizeBytes.takeIf { it > 0L }?.let { FormatUtils.formatFileSize(it) },
+                            item.folderName.takeIf { it.isNotBlank() }
+                        ).joinToString(" • ").ifBlank { item.displayName },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            SheetActionItem(Icons.Rounded.PlayArrow, "Play") {
+                onDismiss()
+                onPlay()
+            }
+            if (item.mediaType == MediaType.VIDEO) {
+                SheetActionItem(Icons.Rounded.Headphones, stringResource(R.string.background_play)) {
+                    onDismiss()
+                    onPlayBackgroundAudio()
+                }
+            }
+            SheetActionItem(
+                icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                label = if (isFavorite) "Remove from Favorites" else "Add to Favorites"
+            ) {
+                onToggleFavorite()
+                onDismiss()
+            }
+            SheetActionItem(Icons.AutoMirrored.Rounded.PlaylistAdd, stringResource(R.string.add_to_playlist)) {
+                onDismiss()
+                onAddToPlaylist()
+            }
+            SheetActionItem(Icons.Rounded.DriveFileRenameOutline, stringResource(R.string.rename)) {
+                onDismiss()
+                onRename()
+            }
+            SheetActionItem(Icons.Rounded.Share, stringResource(R.string.share)) {
+                onDismiss()
+                onShare()
+            }
+            SheetActionItem(Icons.Rounded.Lock, stringResource(R.string.move_to_vault)) {
+                onMoveToVault()
+                onDismiss()
+            }
+            SheetActionItem(Icons.Rounded.DeleteOutline, stringResource(R.string.delete), isDestructive = true) {
+                onDismiss()
+                onDelete()
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+    }
+}
+
+@Composable
+private fun SheetActionItem(
+    icon: ImageVector,
+    label: String,
+    isDestructive: Boolean = false,
+    onClick: () -> Unit
+) {
+    val tint = if (isDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Icon(icon, contentDescription = null, tint = tint)
+        Text(label, style = MaterialTheme.typography.bodyLarge, color = tint)
+    }
+}
+
+@Composable
+fun RenameMediaDialog(
+    item: MediaItemModel,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var text by remember(item) { mutableStateOf(item.title) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.rename)) },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                singleLine = true,
+                label = { Text("New name") }
+            )
+        },
+        confirmButton = {
+            Button(onClick = { onConfirm(text) }) { Text(stringResource(R.string.save)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+        }
+    )
+}
+
+@Composable
+fun DeleteMediaDialog(
+    item: MediaItemModel,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.delete)) },
+        text = { Text("Permanently delete \"${item.displayName}\"?") },
+        confirmButton = {
+            Button(onClick = onConfirm) { Text(stringResource(R.string.delete)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+        }
+    )
+}
+
+@Composable
+fun CreatePlaylistDialog(
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.create_playlist)) },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                singleLine = true,
+                label = { Text("Playlist name") }
+            )
+        },
+        confirmButton = {
+            Button(onClick = { onConfirm(name) }) { Text(stringResource(R.string.save)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+        }
+    )
+}
+
+@Composable
+fun AddToPlaylistDialog(
+    playlists: List<PlaylistEntity>,
+    onSelectPlaylist: (PlaylistEntity) -> Unit,
+    onCreateNew: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.add_to_playlist)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (playlists.isEmpty()) {
+                    Text("No playlists yet. Create one first.")
+                } else {
+                    playlists.forEach { pl ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectPlaylist(pl) }
+                        ) {
+                            Text(
+                                text = pl.name,
+                                modifier = Modifier.padding(12.dp),
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onCreateNew) { Text(stringResource(R.string.create_playlist)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) }
+        }
+    )
+}

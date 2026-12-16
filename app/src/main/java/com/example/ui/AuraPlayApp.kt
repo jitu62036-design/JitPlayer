@@ -15,53 +15,17 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CloudQueue
-import androidx.compose.material.icons.filled.LibraryMusic
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.VideoLibrary
-import androidx.compose.material.icons.outlined.CloudQueue
-import androidx.compose.material.icons.outlined.LibraryMusic
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.VideoLibrary
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -69,33 +33,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import coil.compose.AsyncImage
-import com.example.R
 import com.example.data.model.AppLanguage
 import com.example.data.model.MediaItemModel
 import com.example.data.model.MediaType
+import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.UpdateDialog
 import com.example.ui.screens.AudioPlayerScreen
 import com.example.ui.screens.LibraryScreen
-import com.example.ui.screens.NetworkScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.VaultScreen
 import com.example.ui.screens.VideoPlayerScreen
@@ -103,18 +54,9 @@ import com.example.ui.theme.AuraPlayTheme
 import com.example.viewmodel.AuraViewModel
 import java.util.Locale
 
-const val ROUTE_VIDEOS = "videos"
-const val ROUTE_AUDIO = "audio"
-const val ROUTE_NETWORK = "network"
-const val ROUTE_VAULT = "vault"
+const val ROUTE_HOME = "home"
 const val ROUTE_SETTINGS = "settings"
-
-private data class NavDestinationItem(
-    val route: String,
-    val labelRes: Int,
-    val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector
-)
+const val ROUTE_VAULT = "vault"
 
 private enum class ActiveFullScreenPlayer {
     NONE,
@@ -297,17 +239,6 @@ private fun AuraPlayRootContent(
         }
     }
 
-    val destinations = listOf(
-        NavDestinationItem(ROUTE_VIDEOS, R.string.nav_videos, Icons.Filled.VideoLibrary, Icons.Outlined.VideoLibrary),
-        NavDestinationItem(ROUTE_AUDIO, R.string.nav_audio, Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic),
-        NavDestinationItem(ROUTE_NETWORK, R.string.nav_network, Icons.Filled.CloudQueue, Icons.Outlined.CloudQueue),
-        NavDestinationItem(ROUTE_VAULT, R.string.nav_vault, Icons.Filled.Lock, Icons.Outlined.Lock),
-        NavDestinationItem(ROUTE_SETTINGS, R.string.nav_settings, Icons.Filled.Settings, Icons.Outlined.Settings)
-    )
-
-    val navBackStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = navBackStackEntry?.destination?.route ?: ROUTE_VIDEOS
-
     fun launchPlayback(item: MediaItemModel, queue: List<MediaItemModel>, asBackgroundAudio: Boolean = false) {
         viewModel.playbackController.playMedia(item, queue, startAsBackgroundAudio = asBackgroundAudio)
         activePlayer = when {
@@ -317,185 +248,98 @@ private fun AuraPlayRootContent(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val useRail = maxWidth >= 600.dp
-
-            Scaffold(
-                snackbarHost = { SnackbarHost(snackbarHostState) },
-                contentWindowInsets = WindowInsets.navigationBars,
-                bottomBar = {
-                    if (!useRail) {
-                        Column {
-                            if (playbackState.currentItem != null && activePlayer == ActiveFullScreenPlayer.NONE) {
-                                MiniPlayerBar(
-                                    playbackState = playbackState,
-                                    onExpand = {
-                                        activePlayer = if (playbackState.currentItem?.mediaType == MediaType.VIDEO && !playbackState.isBackgroundAudioMode) {
-                                            ActiveFullScreenPlayer.VIDEO
-                                        } else {
-                                            ActiveFullScreenPlayer.AUDIO
-                                        }
-                                    },
-                                    onTogglePlay = { viewModel.playbackController.togglePlayPause() },
-                                    onNext = { viewModel.playbackController.skipNext() },
-                                    onClose = { viewModel.playbackController.stopAndClear() }
-                                )
-                            }
-                            NavigationBar(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            contentWindowInsets = WindowInsets.navigationBars,
+            bottomBar = {
+                val showMiniPlayer = playbackState.currentItem != null &&
+                    activePlayer == ActiveFullScreenPlayer.NONE
+                AnimatedVisibility(
+                    visible = showMiniPlayer,
+                    enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                    exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+                ) {
+                    MiniPlayerBar(
+                        playbackState = playbackState,
+                        onExpand = {
+                            activePlayer = if (
+                                playbackState.currentItem?.mediaType == MediaType.VIDEO &&
+                                !playbackState.isBackgroundAudioMode
                             ) {
-                                destinations.forEach { dest ->
-                                    val selected = currentRoute == dest.route
-                                    NavigationBarItem(
-                                        selected = selected,
-                                        onClick = {
-                                            navController.navigate(dest.route) {
-                                                popUpTo(navController.graph.findStartDestination().id) {
-                                                    saveState = true
-                                                }
-                                                launchSingleTop = true
-                                                restoreState = true
-                                            }
-                                        },
-                                        icon = {
-                                            Icon(
-                                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                                contentDescription = stringResource(dest.labelRes)
-                                            )
-                                        },
-                                        label = { Text(stringResource(dest.labelRes), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                        modifier = Modifier.testTag("nav_${dest.route}")
+                                ActiveFullScreenPlayer.VIDEO
+                            } else {
+                                ActiveFullScreenPlayer.AUDIO
+                            }
+                        },
+                        onToggleRepeat = { viewModel.playbackController.cycleRepeatMode() },
+                        onPrevious = { viewModel.playbackController.skipPrevious() },
+                        onTogglePlay = { viewModel.playbackController.togglePlayPause() },
+                        onNext = { viewModel.playbackController.skipNext() }
+                    )
+                }
+            }
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .statusBarsPadding()
+            ) {
+                NavHost(
+                    navController = navController,
+                    startDestination = ROUTE_HOME,
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    composable(ROUTE_HOME) {
+                        LibraryScreen(
+                            viewModel = viewModel,
+                            currentlyPlayingUri = playbackState.currentItem?.uri,
+                            hasMediaPermission = hasMediaPermission,
+                            onRequestMediaPermission = { permissionLauncher.launch(requiredPermissions) },
+                            onOpenFilePicker = { openFileLauncher.launch(arrayOf("video/*", "audio/*")) },
+                            onOpenFolderPicker = { openFolderLauncher.launch(null) },
+                            onOpenSettings = {
+                                navController.navigate(ROUTE_SETTINGS) {
+                                    launchSingleTop = true
+                                }
+                            },
+                            onPlayMedia = { item, queue, asBg -> launchPlayback(item, queue, asBg) },
+                            onShareMedia = { item ->
+                                runCatching {
+                                    activityContext.startActivity(
+                                        Intent.createChooser(viewModel.createShareIntent(item), item.title)
                                     )
                                 }
                             }
-                        }
-                    }
-                }
-            ) { innerPadding ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                ) {
-                    if (useRail) {
-                        NavigationRail(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            modifier = Modifier.fillMaxHeight().statusBarsPadding()
-                        ) {
-                            Spacer(Modifier.height(12.dp))
-                            destinations.forEach { dest ->
-                                val selected = currentRoute == dest.route
-                                NavigationRailItem(
-                                    selected = selected,
-                                    onClick = {
-                                        navController.navigate(dest.route) {
-                                            popUpTo(navController.graph.findStartDestination().id) {
-                                                saveState = true
-                                            }
-                                            launchSingleTop = true
-                                            restoreState = true
-                                        }
-                                    },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                            contentDescription = stringResource(dest.labelRes)
-                                        )
-                                    },
-                                    label = { Text(stringResource(dest.labelRes)) },
-                                    modifier = Modifier.testTag("nav_${dest.route}")
-                                )
-                            }
-                        }
+                        )
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .statusBarsPadding()
-                    ) {
-                        NavHost(
-                            navController = navController,
-                            startDestination = ROUTE_VIDEOS,
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            composable(ROUTE_VIDEOS) {
-                                LibraryScreen(
-                                    mediaType = MediaType.VIDEO,
-                                    viewModel = viewModel,
-                                    hasMediaPermission = hasMediaPermission,
-                                    onRequestMediaPermission = { permissionLauncher.launch(requiredPermissions) },
-                                    onOpenFilePicker = { openFileLauncher.launch(arrayOf("video/*", "audio/*")) },
-                                    onOpenFolderPicker = { openFolderLauncher.launch(null) },
-                                    onPlayMedia = { item, queue, asBg -> launchPlayback(item, queue, asBg) },
-                                    onShareMedia = { item ->
-                                        runCatching {
-                                            activityContext.startActivity(
-                                                Intent.createChooser(viewModel.createShareIntent(item), item.title)
-                                            )
-                                        }
-                                    }
-                                )
+                    composable(ROUTE_SETTINGS) {
+                        SettingsScreen(
+                            viewModel = viewModel,
+                            onBack = { navController.popBackStack() },
+                            onOpenPrivateFolder = {
+                                navController.navigate(ROUTE_VAULT) {
+                                    launchSingleTop = true
+                                }
                             }
-                            composable(ROUTE_AUDIO) {
-                                LibraryScreen(
-                                    mediaType = MediaType.AUDIO,
-                                    viewModel = viewModel,
-                                    hasMediaPermission = hasMediaPermission,
-                                    onRequestMediaPermission = { permissionLauncher.launch(requiredPermissions) },
-                                    onOpenFilePicker = { openFileLauncher.launch(arrayOf("audio/*", "video/*")) },
-                                    onOpenFolderPicker = { openFolderLauncher.launch(null) },
-                                    onPlayMedia = { item, queue, asBg -> launchPlayback(item, queue, asBg) },
-                                    onShareMedia = { item ->
-                                        runCatching {
-                                            activityContext.startActivity(
-                                                Intent.createChooser(viewModel.createShareIntent(item), item.title)
-                                            )
-                                        }
-                                    }
-                                )
-                            }
-                            composable(ROUTE_NETWORK) {
-                                NetworkScreen(
-                                    viewModel = viewModel,
-                                    onOpenPlayer = { item -> launchPlayback(item, listOf(item), false) }
-                                )
-                            }
-                            composable(ROUTE_VAULT) {
-                                VaultScreen(
-                                    viewModel = viewModel,
-                                    onImportMediaToVault = { importVaultLauncher.launch(arrayOf("video/*", "audio/*")) },
-                                    onPlayVaultMedia = { item, queue -> launchPlayback(item, queue, false) }
-                                )
-                            }
-                            composable(ROUTE_SETTINGS) {
-                                SettingsScreen(viewModel = viewModel)
-                            }
-                        }
+                        )
+                    }
 
-                        if (useRail && playbackState.currentItem != null && activePlayer == ActiveFullScreenPlayer.NONE) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(16.dp)
-                            ) {
-                                MiniPlayerBar(
-                                    playbackState = playbackState,
-                                    onExpand = {
-                                        activePlayer = if (playbackState.currentItem?.mediaType == MediaType.VIDEO && !playbackState.isBackgroundAudioMode) {
-                                            ActiveFullScreenPlayer.VIDEO
-                                        } else {
-                                            ActiveFullScreenPlayer.AUDIO
-                                        }
-                                    },
-                                    onTogglePlay = { viewModel.playbackController.togglePlayPause() },
-                                    onNext = { viewModel.playbackController.skipNext() },
-                                    onClose = { viewModel.playbackController.stopAndClear() }
-                                )
-                            }
-                        }
+                    composable(ROUTE_VAULT) {
+                        VaultScreen(
+                            viewModel = viewModel,
+                            currentlyPlayingUri = playbackState.currentItem?.uri,
+                            onBack = { navController.popBackStack() },
+                            onImportMediaToVault = { importVaultLauncher.launch(arrayOf("video/*", "audio/*")) },
+                            onPlayVaultMedia = { item, queue -> launchPlayback(item, queue, false) }
+                        )
                     }
                 }
             }
@@ -552,89 +396,6 @@ private fun AuraPlayRootContent(
             },
             onDismiss = { viewModel.dismissUpdateDialog() }
         )
-    }
-}
-
-@Composable
-private fun MiniPlayerBar(
-    playbackState: com.example.player.PlaybackUiState,
-    onExpand: () -> Unit,
-    onTogglePlay: () -> Unit,
-    onNext: () -> Unit,
-    onClose: () -> Unit
-) {
-    val item = playbackState.currentItem ?: return
-    val progress = if (playbackState.durationMs > 0) {
-        (playbackState.positionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f)
-    } else 0f
-
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 6.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 4.dp)
-            .testTag("mini_player_bar")
-            .clickable(onClick = onExpand)
-    ) {
-        Column {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                ) {
-                    Image(
-                        painter = painterResource(R.drawable.img_default_audio_art_1797374224652),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    if (!item.albumArtUri.isNullOrBlank()) {
-                        AsyncImage(
-                            model = item.albumArtUri,
-                            contentDescription = item.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                }
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(item.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        item.artist.ifBlank { item.folderName },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                IconButton(onClick = onTogglePlay, modifier = Modifier.testTag("mini_play_pause")) {
-                    Icon(
-                        imageVector = if (playbackState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (playbackState.isPlaying) "Pause" else "Play"
-                    )
-                }
-                IconButton(onClick = onNext) {
-                    Icon(Icons.Default.SkipNext, contentDescription = "Next")
-                }
-                IconButton(onClick = onClose) {
-                    Icon(Icons.Default.Close, contentDescription = "Stop", modifier = Modifier.size(18.dp))
-                }
-            }
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier.fillMaxWidth().height(2.5.dp),
-                color = MaterialTheme.colorScheme.primary
-            )
-        }
     }
 }
 

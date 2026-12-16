@@ -1,8 +1,8 @@
 <resources>
     <string name="app_name">JitPlay</string>
     <string name="nav_videos">Videos</string>
+    <string name="nav_songs">Songs</string>
     <string name="nav_audio">Audio</string>
-    <string name="nav_network">Network</string>
     <string name="nav_vault">Private</string>
     <string name="nav_settings">Settings</string>
 
@@ -26,7 +26,7 @@
     <string name="rescan_library">Rescan Library</string>
 
     <string name="empty_videos_title">No Videos Found</string>
-    <string name="empty_videos_desc">Tap Open File to play any local MP4, MKV, AVI, MOV, WebM, FLV, or TS video, or stream a URL from the Network tab.</string>
+    <string name="empty_videos_desc">Tap Open File to play any local MP4, MKV, AVI, MOV, WebM, FLV, or TS video, or grant media access to scan your device.</string>
     <string name="empty_audio_title">No Audio Tracks Found</string>
     <string name="empty_audio_desc">Tap Open File to play MP3, FLAC, WAV, AAC, OGG, or M4A tracks, or grant audio access to scan your library.</string>
 
@@ -83,6 +83,8 @@
     <string name="vault_import_media">Import Media into Vault</string>
     <string name="vault_wrong_pin">Incorrect passcode. Try again.</string>
 
+    <string name="settings_privacy_security">Privacy &amp; Security</string>
+    <string name="private_folder_desc">Password-protected private media</string>
     <string name="settings_appearance">Appearance</string>
     <string name="theme_mode">Theme</string>
     <string name="theme_amoled">AMOLED Black</string>

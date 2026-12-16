@@ -79,6 +79,7 @@ import com.example.data.model.MediaType
 import com.example.data.model.RepeatModeState
 import com.example.player.AudioEffectsManager
 import com.example.player.PlaybackController
+import com.example.ui.components.MediaThumbnail
 import com.example.util.FormatUtils
 import java.util.Locale
 
@@ -141,7 +142,7 @@ fun AudioPlayerScreen(
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = if (item?.isNetwork == true) "NETWORK STREAM" else "NOW PLAYING",
+                        text = "NOW PLAYING",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -180,21 +181,22 @@ fun AudioPlayerScreen(
                     .fillMaxWidth(0.84f)
                     .aspectRatio(1f)
             ) {
-                Box(modifier = Modifier.fillMaxSize()) {
+                if (item != null) {
+                    MediaThumbnail(
+                        item = item,
+                        cornerRadius = 28.dp,
+                        requestWidthPx = 640,
+                        requestHeightPx = 640,
+                        fallbackIconSize = 68.dp,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
                     Image(
                         painter = painterResource(R.drawable.img_default_audio_art_1797374224652),
                         contentDescription = "Default artwork",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
-                    if (!item?.albumArtUri.isNullOrBlank()) {
-                        AsyncImage(
-                            model = item?.albumArtUri,
-                            contentDescription = item?.title ?: "Album Art",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
                 }
             }
 

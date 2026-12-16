@@ -15,7 +15,10 @@ import com.example.player.PlaybackController
 import com.example.updater.GitHubReleaseUpdater
 import com.example.updater.UpdateCheckWorker
 import com.example.updater.UpdateNotificationManager
+import com.example.util.ArtworkPaletteExtractor
 import com.example.util.CrashDiagnostics
+import com.example.util.MediaThumbnailFetcher
+import com.example.util.MediaThumbnailKeyer
 import java.io.File
 
 class AuraPlayApplication : Application(), ImageLoaderFactory {
@@ -54,6 +57,10 @@ class AuraPlayApplication : Application(), ImageLoaderFactory {
 
     override fun newImageLoader(): ImageLoader {
         return ImageLoader.Builder(this)
+            .components {
+                add(MediaThumbnailKeyer())
+                add(MediaThumbnailFetcher.Factory(applicationContext))
+            }
             .memoryCache {
                 MemoryCache.Builder(this)
                     .maxSizePercent(0.15) // Cap image cache to 15% of app heap to prevent thumbnail OOMs
@@ -77,6 +84,7 @@ class AuraPlayApplication : Application(), ImageLoaderFactory {
             level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
         ) {
             runCatching { Coil.imageLoader(this).memoryCache?.clear() }
+            ArtworkPaletteExtractor.clearCache()
         }
         if (::playbackController.isInitialized) {
             playbackController.onTrimMemory(level)
@@ -86,6 +94,7 @@ class AuraPlayApplication : Application(), ImageLoaderFactory {
     override fun onLowMemory() {
         super.onLowMemory()
         runCatching { Coil.imageLoader(this).memoryCache?.clear() }
+        ArtworkPaletteExtractor.clearCache()
         if (::playbackController.isInitialized) {
             playbackController.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
         }

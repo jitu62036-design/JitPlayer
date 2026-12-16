@@ -46,3 +46,11 @@ val VioletTertiary = Color(0xFFFF79C6)
 
 val ErrorRed = Color(0xFFFF5252)
 val ErrorRedLight = Color(0xFFBA1A1A)
+
+// JitPlay Navigation Pill Palette
+val JitPlayBlue = Color(0xFF2563EB)
+val PillInactiveDark = Color(0xFF161A24)
+val PillInactiveTextDark = Color(0xFF9AA3B5)
+val PillInactiveLight = Color(0xFFE7ECF5)
+val PillInactiveTextLight = Color(0xFF535D72)
+

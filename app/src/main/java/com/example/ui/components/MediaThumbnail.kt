@@ -1,0 +1,105 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.example.data.model.MediaItemModel
+import com.example.data.model.MediaType
+import com.example.util.MediaThumbnailRequest
+
+/**
+ * Renders a rounded local video preview frame or embedded audio album artwork via Coil,
+ * falling back cleanly to a minimal default video or music icon only when artwork is unavailable.
+ */
+@Composable
+fun MediaThumbnail(
+    item: MediaItemModel,
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 10.dp,
+    requestWidthPx: Int = if (item.mediaType == MediaType.VIDEO) 320 else 220,
+    requestHeightPx: Int = if (item.mediaType == MediaType.VIDEO) 180 else 220,
+    fallbackIconSize: Dp = 24.dp,
+    overlayContent: @Composable BoxScope.() -> Unit = {}
+) {
+    val context = LocalContext.current
+    var loadedSuccessfully by remember(item.uri, item.albumArtUri) { mutableStateOf(false) }
+
+    val model = remember(item.uri, item.mediaType, item.albumArtUri, requestWidthPx, requestHeightPx) {
+        ImageRequest.Builder(context)
+            .data(
+                MediaThumbnailRequest(
+                    uri = item.uri,
+                    mediaType = item.mediaType,
+                    albumArtUri = item.albumArtUri,
+                    widthPx = requestWidthPx,
+                    heightPx = requestHeightPx
+                )
+            )
+            .crossfade(160)
+            .build()
+    }
+
+    val shape = RoundedCornerShape(cornerRadius)
+    val fallbackBg = remember(item.mediaType) {
+        if (item.mediaType == MediaType.VIDEO) {
+            Brush.linearGradient(listOf(Color(0xFF171E31), Color(0xFF0E121D)))
+        } else {
+            Brush.linearGradient(listOf(Color(0xFF1B1F34), Color(0xFF101320)))
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(fallbackBg),
+        contentAlignment = Alignment.Center
+    ) {
+        if (!loadedSuccessfully) {
+            Icon(
+                imageVector = if (item.mediaType == MediaType.VIDEO) {
+                    Icons.Rounded.PlayArrow
+                } else {
+                    Icons.Rounded.MusicNote
+                },
+                contentDescription = null,
+                tint = Color(0xFF6B7B9C),
+                modifier = Modifier.size(fallbackIconSize)
+            )
+        }
+
+        AsyncImage(
+            model = model,
+            contentDescription = item.title,
+            contentScale = ContentScale.Crop,
+            onSuccess = { loadedSuccessfully = true },
+            onError = { loadedSuccessfully = false },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        overlayContent()
+    }
+}

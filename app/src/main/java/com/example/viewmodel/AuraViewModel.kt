@@ -7,33 +7,25 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.AuraPlayApplication
 import com.example.data.local.FavoriteEntity
-import com.example.data.local.NetworkBookmarkEntity
 import com.example.data.local.PlaybackHistoryEntity
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.PlaylistItemEntity
-import com.example.data.local.SmbServerEntity
 import com.example.data.model.AccentPreset
 import com.example.data.model.AppLanguage
 import com.example.data.model.CodecCapabilityInfo
 import com.example.data.model.DecoderMode
-import com.example.data.model.DlnaDevice
-import com.example.data.model.DlnaMediaEntry
-import com.example.data.model.LibraryTab
+import com.example.data.model.HomeTab
 import com.example.data.model.MediaFolder
 import com.example.data.model.MediaItemModel
 import com.example.data.model.MediaType
-import com.example.data.model.SmbFileEntry
 import com.example.data.model.SortField
 import com.example.data.model.ThemeMode
-import com.example.data.network.DlnaClient
-import com.example.data.network.SmbClientManager
 import com.example.data.prefs.UserSettings
 import com.example.player.CodecCapabilityInspector
 import com.example.updater.ApkVerificationResult
 import com.example.updater.GitHubReleaseInfo
 import com.example.updater.UpdateNotificationManager
 import com.example.updater.UpdateUiState
-import com.example.util.FormatUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -48,20 +40,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-data class NetworkUiState(
-    val isScanningDlna: Boolean = false,
-    val dlnaDevices: List<DlnaDevice> = emptyList(),
-    val activeDlnaDevice: DlnaDevice? = null,
-    val dlnaBreadcrumb: List<Pair<String, String>> = emptyList(), // objectId to title
-    val dlnaEntries: List<DlnaMediaEntry> = emptyList(),
-    val isBrowsingDlna: Boolean = false,
-    val activeSmbServer: SmbServerEntity? = null,
-    val smbCurrentPath: String = "",
-    val smbEntries: List<SmbFileEntry> = emptyList(),
-    val isBrowsingSmb: Boolean = false,
-    val networkStatusMessage: String? = null
-)
 
 class AuraViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -102,11 +80,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     private val _sortAscending = MutableStateFlow(false)
     val sortAscending: StateFlow<Boolean> = _sortAscending.asStateFlow()
 
-    private val _videoTab = MutableStateFlow(LibraryTab.ALL)
-    val videoTab: StateFlow<LibraryTab> = _videoTab.asStateFlow()
-
-    private val _audioTab = MutableStateFlow(LibraryTab.ALL)
-    val audioTab: StateFlow<LibraryTab> = _audioTab.asStateFlow()
+    private val _homeTab = MutableStateFlow(HomeTab.VIDEOS)
+    val homeTab: StateFlow<HomeTab> = _homeTab.asStateFlow()
 
     val recentHistory: StateFlow<List<PlaybackHistoryEntity>> = dao.observeRecentHistory()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -124,20 +99,11 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     val vaultItems: StateFlow<List<MediaItemModel>> = vaultRepo.vaultItems
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val networkBookmarks: StateFlow<List<NetworkBookmarkEntity>> = dao.observeNetworkBookmarks()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
-    val smbServers: StateFlow<List<SmbServerEntity>> = dao.observeSmbServers()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
     private val _vaultUnlocked = MutableStateFlow(false)
     val vaultUnlocked: StateFlow<Boolean> = _vaultUnlocked.asStateFlow()
 
     private val _vaultError = MutableStateFlow<String?>(null)
     val vaultError: StateFlow<String?> = _vaultError.asStateFlow()
-
-    private val _networkState = MutableStateFlow(NetworkUiState())
-    val networkState: StateFlow<NetworkUiState> = _networkState.asStateFlow()
 
     private val _codecCapabilities = MutableStateFlow<List<CodecCapabilityInfo>>(emptyList())
     val codecCapabilities: StateFlow<List<CodecCapabilityInfo>> = _codecCapabilities.asStateFlow()
@@ -183,12 +149,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         _sortAscending.value = ascending
     }
 
-    fun setVideoTab(tab: LibraryTab) {
-        _videoTab.value = tab
-    }
-
-    fun setAudioTab(tab: LibraryTab) {
-        _audioTab.value = tab
+    fun setHomeTab(tab: HomeTab) {
+        _homeTab.value = tab
     }
 
     fun filterAndSort(items: List<MediaItemModel>, query: String, sort: SortField, asc: Boolean): List<MediaItemModel> {
@@ -382,177 +344,6 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     fun lockVault() {
         _vaultUnlocked.value = false
         _vaultError.value = null
-    }
-
-    // Network Playback & Bookmarks
-    fun playDirectStream(rawUrl: String, titleInput: String = "", onOpenPlayer: (MediaItemModel) -> Unit) {
-        val url = rawUrl.trim()
-        if (url.isBlank()) return
-        val protocol = FormatUtils.detectProtocol(url)
-        val title = titleInput.trim().ifBlank {
-            Uri.parse(url).lastPathSegment?.substringBefore('?')?.ifBlank { "$protocol Stream" } ?: "$protocol Stream"
-        }
-        val lower = url.lowercase()
-        val isAudioOnly = lower.endsWith(".mp3") || lower.endsWith(".aac") || lower.endsWith(".flac") ||
-            lower.endsWith(".ogg") || lower.endsWith(".wav") || lower.endsWith(".m4a")
-        val item = MediaItemModel(
-            id = "net_${url.hashCode()}",
-            uri = url,
-            title = title,
-            displayName = title,
-            mediaType = if (isAudioOnly) MediaType.AUDIO else MediaType.VIDEO,
-            folderName = protocol,
-            isNetwork = true
-        )
-        viewModelScope.launch(Dispatchers.IO) {
-            dao.insertNetworkBookmark(
-                NetworkBookmarkEntity(title = title, url = url, protocol = protocol)
-            )
-        }
-        onOpenPlayer(item)
-    }
-
-    fun deleteNetworkBookmark(id: Long) {
-        viewModelScope.launch(Dispatchers.IO) {
-            dao.deleteNetworkBookmark(id)
-        }
-    }
-
-    // SMB Shares
-    fun saveSmbServer(
-        name: String,
-        host: String,
-        port: Int,
-        shareName: String,
-        username: String,
-        password: String,
-        domain: String
-    ) {
-        viewModelScope.launch(Dispatchers.IO) {
-            dao.upsertSmbServer(
-                SmbServerEntity(
-                    name = name.trim().ifBlank { "$host/$shareName" },
-                    host = host.trim(),
-                    port = port,
-                    shareName = shareName.trim(),
-                    username = username.trim(),
-                    password = password,
-                    domain = domain.trim()
-                )
-            )
-            _snackbarMessages.tryEmit("Saved SMB share")
-        }
-    }
-
-    fun deleteSmbServer(id: Long) {
-        viewModelScope.launch(Dispatchers.IO) {
-            dao.deleteSmbServer(id)
-        }
-    }
-
-    fun browseSmb(server: SmbServerEntity, relativePath: String = "") {
-        viewModelScope.launch {
-            _networkState.update {
-                it.copy(
-                    activeSmbServer = server,
-                    smbCurrentPath = relativePath,
-                    isBrowsingSmb = true,
-                    networkStatusMessage = null
-                )
-            }
-            SmbClientManager.listDirectory(server, relativePath)
-                .onSuccess { entries ->
-                    _networkState.update {
-                        it.copy(smbEntries = entries, isBrowsingSmb = false)
-                    }
-                }
-                .onFailure { err ->
-                    _networkState.update {
-                        it.copy(
-                            isBrowsingSmb = false,
-                            smbEntries = emptyList(),
-                            networkStatusMessage = "SMB error: ${err.message ?: "Unable to connect to ${server.host}"}"
-                        )
-                    }
-                }
-        }
-    }
-
-    fun closeSmbBrowser() {
-        _networkState.update {
-            it.copy(activeSmbServer = null, smbCurrentPath = "", smbEntries = emptyList(), networkStatusMessage = null)
-        }
-    }
-
-    fun buildSmbMediaItem(server: SmbServerEntity, entry: SmbFileEntry): MediaItemModel {
-        val ext = entry.name.substringAfterLast('.', "").lowercase()
-        val isAudio = ext in setOf("mp3", "aac", "flac", "wav", "ogg", "m4a", "opus", "wma")
-        return MediaItemModel(
-            id = "smb_${server.id}_${entry.path.hashCode()}",
-            uri = SmbClientManager.buildSmbUri(server.id, entry.path),
-            title = entry.name.substringBeforeLast('.'),
-            displayName = entry.name,
-            mediaType = if (isAudio) MediaType.AUDIO else MediaType.VIDEO,
-            folderName = "SMB • ${server.name}",
-            sizeBytes = entry.sizeBytes,
-            isNetwork = true,
-            smbConfigId = server.id
-        )
-    }
-
-    // DLNA Discovery & Browsing
-    fun scanDlnaDevices() {
-        viewModelScope.launch {
-            _networkState.update { it.copy(isScanningDlna = true, networkStatusMessage = null) }
-            val devices = DlnaClient.discoverMediaServers(getApplication())
-            _networkState.update {
-                it.copy(
-                    isScanningDlna = false,
-                    dlnaDevices = devices,
-                    networkStatusMessage = if (devices.isEmpty()) {
-                        "No DLNA/UPnP MediaServers responded on this Wi-Fi network."
-                    } else null
-                )
-            }
-        }
-    }
-
-    fun browseDlna(device: DlnaDevice, objectId: String = "0", title: String = device.friendlyName) {
-        viewModelScope.launch {
-            _networkState.update { state ->
-                val trail = if (objectId == "0") {
-                    listOf("0" to device.friendlyName)
-                } else {
-                    val idx = state.dlnaBreadcrumb.indexOfFirst { it.first == objectId }
-                    if (idx >= 0) state.dlnaBreadcrumb.take(idx + 1) else state.dlnaBreadcrumb + (objectId to title)
-                }
-                state.copy(
-                    activeDlnaDevice = device,
-                    dlnaBreadcrumb = trail,
-                    isBrowsingDlna = true,
-                    networkStatusMessage = null
-                )
-            }
-            DlnaClient.browseContainer(device, objectId)
-                .onSuccess { entries ->
-                    _networkState.update { it.copy(dlnaEntries = entries, isBrowsingDlna = false) }
-                }
-                .onFailure { err ->
-                    _networkState.update {
-                        it.copy(
-                            isBrowsingDlna = false,
-                            dlnaEntries = emptyList(),
-                            networkStatusMessage = "DLNA error: ${err.message}"
-                        )
-                    }
-                }
-        }
-    }
-
-    fun closeDlnaBrowser() {
-        _networkState.update {
-            it.copy(activeDlnaDevice = null, dlnaBreadcrumb = emptyList(), dlnaEntries = emptyList())
-        }
     }
 
     // Settings & Audio FX persistence

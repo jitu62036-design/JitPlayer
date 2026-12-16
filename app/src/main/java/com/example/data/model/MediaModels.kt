@@ -48,6 +48,13 @@ enum class SortField {
     DURATION
 }
 
+enum class HomeTab {
+    VIDEOS,
+    SONGS,
+    PLAYLISTS,
+    FOLDERS
+}
+
 enum class LibraryTab {
     ALL,
     FOLDERS,

@@ -1,10 +1,17 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,54 +21,42 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
-import androidx.compose.material.icons.automirrored.filled.Sort
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CreateNewFolder
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DriveFileRenameOutline
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.FileOpen
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Headphones
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.PlaylistPlay
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.VideoFile
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -70,119 +65,146 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.local.PlaybackHistoryEntity
 import com.example.data.local.PlaylistEntity
-import com.example.data.model.LibraryTab
+import com.example.data.model.HomeTab
 import com.example.data.model.MediaFolder
 import com.example.data.model.MediaItemModel
 import com.example.data.model.MediaType
 import com.example.data.model.SortField
-import com.example.util.FormatUtils
+import com.example.ui.components.AddToPlaylistDialog
+import com.example.ui.components.CompactFolderRow
+import com.example.ui.components.CompactMediaRow
+import com.example.ui.components.CompactPlaylistRow
+import com.example.ui.components.CreatePlaylistDialog
+import com.example.ui.components.DeleteMediaDialog
+import com.example.ui.components.HomePillTabBar
+import com.example.ui.components.MediaActionBottomSheet
+import com.example.ui.components.RenameMediaDialog
+import com.example.ui.theme.JitPlayBlue
 import com.example.viewmodel.AuraViewModel
 
-@OptIn(ExperimentalMaterial3Api::class)
+private sealed interface CollectionDrillIn {
+    data class Folder(val folder: MediaFolder) : CollectionDrillIn
+    data class Playlist(val playlist: PlaylistEntity) : CollectionDrillIn
+    data object Favorites : CollectionDrillIn
+    data object Recent : CollectionDrillIn
+}
+
 @Composable
 fun LibraryScreen(
-    mediaType: MediaType,
     viewModel: AuraViewModel,
+    currentlyPlayingUri: String?,
     hasMediaPermission: Boolean,
     onRequestMediaPermission: () -> Unit,
     onOpenFilePicker: () -> Unit,
     onOpenFolderPicker: () -> Unit,
+    onOpenSettings: () -> Unit,
     onPlayMedia: (MediaItemModel, List<MediaItemModel>, Boolean) -> Unit,
     onShareMedia: (MediaItemModel) -> Unit
 ) {
-    val allItems by (if (mediaType == MediaType.VIDEO) viewModel.allVideosCombined else viewModel.allAudioCombined)
-        .collectAsStateWithLifecycle()
+    val allVideos by viewModel.allVideosCombined.collectAsStateWithLifecycle()
+    val allSongs by viewModel.allAudioCombined.collectAsStateWithLifecycle()
+    val selectedTab by viewModel.homeTab.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val sortField by viewModel.sortField.collectAsStateWithLifecycle()
     val sortAsc by viewModel.sortAscending.collectAsStateWithLifecycle()
-    val selectedTab by (if (mediaType == MediaType.VIDEO) viewModel.videoTab else viewModel.audioTab)
-        .collectAsStateWithLifecycle()
     val isScanning by viewModel.isScanning.collectAsStateWithLifecycle()
     val recentHistory by viewModel.recentHistory.collectAsStateWithLifecycle()
     val favoriteUris by viewModel.favoriteUris.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val allPlaylistItems by viewModel.allPlaylistItems.collectAsStateWithLifecycle()
 
-    var selectedFolder by remember(mediaType) { mutableStateOf<MediaFolder?>(null) }
-    var selectedPlaylist by remember { mutableStateOf<PlaylistEntity?>(null) }
+    var searchExpanded by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
+    var drillIn by remember { mutableStateOf<CollectionDrillIn?>(null) }
     var actionTargetItem by remember { mutableStateOf<MediaItemModel?>(null) }
+    var actionQueue by remember { mutableStateOf<List<MediaItemModel>>(emptyList()) }
     var renameTargetItem by remember { mutableStateOf<MediaItemModel?>(null) }
     var deleteTargetItem by remember { mutableStateOf<MediaItemModel?>(null) }
     var addToPlaylistItem by remember { mutableStateOf<MediaItemModel?>(null) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = selectedFolder != null || selectedPlaylist != null) {
-        selectedFolder = null
-        selectedPlaylist = null
+    BackHandler(enabled = drillIn != null || searchExpanded) {
+        when {
+            drillIn != null -> drillIn = null
+            searchExpanded -> {
+                searchExpanded = false
+                viewModel.setSearchQuery("")
+            }
+        }
     }
 
     val historyByUri = remember(recentHistory) { recentHistory.associateBy { it.uri } }
+    val allMediaCombined = remember(allVideos, allSongs) { (allVideos + allSongs).distinctBy { it.uri } }
+    val allMediaByUri = remember(allMediaCombined) { allMediaCombined.associateBy { it.uri } }
 
-    val filteredItems = remember(allItems, searchQuery, sortField, sortAsc) {
-        viewModel.filterAndSort(allItems, searchQuery, sortField, sortAsc)
+    val filteredVideos = remember(allVideos, searchQuery, sortField, sortAsc) {
+        viewModel.filterAndSort(allVideos, searchQuery, sortField, sortAsc)
     }
-
-    val displayedItems = remember(selectedTab, filteredItems, recentHistory, favoriteUris, mediaType) {
-        when (selectedTab) {
-            LibraryTab.ALL -> filteredItems
-            LibraryTab.FAVORITES -> filteredItems.filter { it.uri in favoriteUris }
-            LibraryTab.RECENT -> recentHistory
-                .filter { it.mediaType == mediaType.name }
-                .map { h ->
-                    allItems.firstOrNull { it.uri == h.uri } ?: MediaItemModel(
-                        id = "rec_${h.uri.hashCode()}",
-                        uri = h.uri,
-                        title = h.title,
-                        displayName = h.title,
-                        mediaType = mediaType,
-                        durationMs = h.durationMs,
-                        artist = h.artist,
-                        album = h.album,
-                        albumArtUri = h.albumArtUri,
-                        isNetwork = h.isNetwork
-                    )
-                }
-            else -> filteredItems
+    val filteredSongs = remember(allSongs, searchQuery, sortField, sortAsc) {
+        viewModel.filterAndSort(allSongs, searchQuery, sortField, sortAsc)
+    }
+    val filteredFolders = remember(filteredVideos, filteredSongs) {
+        viewModel.groupByFolders(filteredVideos + filteredSongs)
+    }
+    val favoriteItems = remember(allMediaCombined, favoriteUris, searchQuery, sortField, sortAsc) {
+        viewModel.filterAndSort(allMediaCombined.filter { it.uri in favoriteUris }, searchQuery, sortField, sortAsc)
+    }
+    val recentItems = remember(recentHistory, allMediaByUri) {
+        recentHistory.map { h ->
+            allMediaByUri[h.uri] ?: MediaItemModel(
+                id = "rec_${h.uri.hashCode()}",
+                uri = h.uri,
+                title = h.title,
+                displayName = h.title,
+                mediaType = runCatching { MediaType.valueOf(h.mediaType) }.getOrDefault(MediaType.VIDEO),
+                durationMs = h.durationMs,
+                artist = h.artist,
+                album = h.album,
+                albumArtUri = h.albumArtUri
+            )
         }
     }
 
-    val folders = remember(filteredItems) { viewModel.groupByFolders(filteredItems) }
-
-    val tabs = remember(mediaType) {
-        if (mediaType == MediaType.VIDEO) {
-            listOf(LibraryTab.ALL, LibraryTab.FOLDERS, LibraryTab.RECENT, LibraryTab.FAVORITES)
-        } else {
-            listOf(LibraryTab.ALL, LibraryTab.FOLDERS, LibraryTab.RECENT, LibraryTab.FAVORITES, LibraryTab.PLAYLISTS)
-        }
-    }
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Header + Actions
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        // Compact Top Bar: JitPlay Logo + Name | Search, Sort, Settings
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(start = if (drillIn != null) 4.dp else 16.dp, end = 6.dp, top = 6.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (selectedFolder != null || selectedPlaylist != null) {
-                IconButton(onClick = { selectedFolder = null; selectedPlaylist = null }) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            val activeDrill = drillIn
+            if (activeDrill != null) {
+                IconButton(onClick = { drillIn = null }, modifier = Modifier.testTag("home_back_button")) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                 }
                 Text(
-                    text = selectedFolder?.name ?: selectedPlaylist?.name.orEmpty(),
-                    style = MaterialTheme.typography.headlineSmall,
+                    text = when (activeDrill) {
+                        is CollectionDrillIn.Folder -> activeDrill.folder.name
+                        is CollectionDrillIn.Playlist -> activeDrill.playlist.name
+                        CollectionDrillIn.Favorites -> stringResource(R.string.tab_favorites)
+                        CollectionDrillIn.Recent -> stringResource(R.string.tab_recent)
+                    },
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -198,43 +220,42 @@ fun LibraryScreen(
                         contentDescription = stringResource(R.string.app_name),
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(9.dp))
                     )
-                    Column {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.app_name),
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "• ${if (mediaType == MediaType.VIDEO) stringResource(R.string.nav_videos) else stringResource(R.string.nav_audio)}",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        Text(
-                            text = "${allItems.size} items • ${folders.size} folders",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1
+                    )
                 }
             }
 
-            IconButton(onClick = onOpenFilePicker, modifier = Modifier.testTag("open_file_saf_button")) {
-                Icon(Icons.Default.FileOpen, contentDescription = stringResource(R.string.open_file_saf))
+            IconButton(
+                onClick = {
+                    if (searchExpanded) {
+                        searchExpanded = false
+                        viewModel.setSearchQuery("")
+                    } else {
+                        searchExpanded = true
+                    }
+                },
+                modifier = Modifier.testTag("top_search_button")
+            ) {
+                Icon(
+                    imageVector = if (searchExpanded) Icons.Rounded.Close else Icons.Rounded.Search,
+                    contentDescription = "Search"
+                )
             }
-            IconButton(onClick = onOpenFolderPicker, modifier = Modifier.testTag("add_folder_saf_button")) {
-                Icon(Icons.Default.CreateNewFolder, contentDescription = stringResource(R.string.add_folder_saf))
-            }
+
             Box {
-                IconButton(onClick = { showSortMenu = true }, modifier = Modifier.testTag("sort_media_button")) {
-                    Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort")
+                IconButton(
+                    onClick = { showSortMenu = true },
+                    modifier = Modifier.testTag("sort_media_button")
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = "Sort")
                 }
                 DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
                     listOf(
@@ -246,7 +267,11 @@ fun LibraryScreen(
                         DropdownMenuItem(
                             text = {
                                 val arrow = if (sortField == field) (if (sortAsc) " ↑" else " ↓") else ""
-                                Text("$label$arrow")
+                                Text(
+                                    text = "$label$arrow",
+                                    color = if (sortField == field) JitPlayBlue else MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = if (sortField == field) FontWeight.SemiBold else FontWeight.Normal
+                                )
                             },
                             onClick = {
                                 val nextAsc = if (sortField == field) !sortAsc else (field == SortField.NAME)
@@ -255,9 +280,26 @@ fun LibraryScreen(
                             }
                         )
                     }
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.open_file_saf)) },
+                        leadingIcon = { Icon(Icons.Rounded.FileOpen, contentDescription = null) },
+                        onClick = {
+                            showSortMenu = false
+                            onOpenFilePicker()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.add_folder_saf)) },
+                        leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, contentDescription = null) },
+                        onClick = {
+                            showSortMenu = false
+                            onOpenFolderPicker()
+                        }
+                    )
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.rescan_library)) },
-                        leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null) },
+                        leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
                         onClick = {
                             viewModel.refreshLibrary()
                             showSortMenu = false
@@ -265,90 +307,99 @@ fun LibraryScreen(
                     )
                 }
             }
+
+            IconButton(
+                onClick = onOpenSettings,
+                modifier = Modifier.testTag("top_settings_button")
+            ) {
+                Icon(Icons.Rounded.Settings, contentDescription = stringResource(R.string.nav_settings))
+            }
         }
 
-        // Search Field
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { viewModel.setSearchQuery(it) },
-            placeholder = { Text(stringResource(R.string.search_media)) },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-            trailingIcon = {
-                if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { viewModel.setSearchQuery("") }) {
-                        Icon(Icons.Default.Close, contentDescription = "Clear search")
+        // Expandable Inline Search Bar
+        AnimatedVisibility(
+            visible = searchExpanded,
+            enter = expandVertically(tween(180)) + fadeIn(tween(180)),
+            exit = shrinkVertically(tween(160)) + fadeOut(tween(160))
+        ) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { viewModel.setSearchQuery(it) },
+                placeholder = { Text(stringResource(R.string.search_media), maxLines = 1) },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { viewModel.setSearchQuery("") }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Clear search", modifier = Modifier.size(18.dp))
+                        }
                     }
-                }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .testTag("library_search_input")
-        )
-
-        Spacer(Modifier.height(10.dp))
-
-        // Filter Chips Row
-        if (selectedFolder == null && selectedPlaylist == null) {
-            Row(
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = JitPlayBlue,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                tabs.forEach { tab ->
-                    val label = when (tab) {
-                        LibraryTab.ALL -> stringResource(R.string.tab_all)
-                        LibraryTab.FOLDERS -> stringResource(R.string.tab_folders)
-                        LibraryTab.RECENT -> stringResource(R.string.tab_recent)
-                        LibraryTab.FAVORITES -> stringResource(R.string.tab_favorites)
-                        LibraryTab.PLAYLISTS -> stringResource(R.string.tab_playlists)
-                    }
-                    FilterChip(
-                        selected = selectedTab == tab,
-                        onClick = {
-                            if (mediaType == MediaType.VIDEO) viewModel.setVideoTab(tab) else viewModel.setAudioTab(tab)
-                        },
-                        label = { Text(label) },
-                        modifier = Modifier.testTag("library_tab_${tab.name.lowercase()}")
-                    )
-                }
-            }
-            Spacer(Modifier.height(6.dp))
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .testTag("library_search_input")
+            )
+        }
+
+        // 4 Horizontal Rounded Pill Navigation Tabs (Videos, Songs, Playlists, Folders)
+        if (drillIn == null) {
+            HomePillTabBar(
+                selectedTab = selectedTab,
+                onSelectTab = { tab -> viewModel.setHomeTab(tab) }
+            )
         }
 
         if (isScanning) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
-        }
-
-        // Permission Card if media access not yet granted
-        if (!hasMediaPermission) {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            LinearProgressIndicator(
+                color = JitPlayBlue,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .height(2.dp)
+            )
+        }
+
+        // Compact Permission Banner when storage access not yet granted
+        if (!hasMediaPermission) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(stringResource(R.string.permission_title), style = MaterialTheme.typography.titleMedium)
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        stringResource(R.string.permission_desc),
+                        text = stringResource(R.string.permission_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = stringResource(R.string.permission_desc),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = onRequestMediaPermission,
+                            colors = ButtonDefaults.buttonColors(containerColor = JitPlayBlue, contentColor = Color.White),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                             modifier = Modifier.testTag("grant_media_permission_button")
                         ) {
-                            Text(stringResource(R.string.grant_access))
+                            Text(stringResource(R.string.grant_access), style = MaterialTheme.typography.labelLarge)
                         }
-                        OutlinedButton(onClick = onOpenFilePicker) {
-                            Text(stringResource(R.string.open_file_saf))
+                        OutlinedButton(
+                            onClick = onOpenFilePicker,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Text(stringResource(R.string.open_file_saf), style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
@@ -356,374 +407,374 @@ fun LibraryScreen(
         }
 
         // Main Content Area
-        when {
-            selectedFolder != null -> {
-                val items = selectedFolder!!.items
-                MediaListContent(
-                    items = items,
-                    favoriteUris = favoriteUris,
-                    historyByUri = historyByUri,
-                    onPlay = { item -> onPlayMedia(item, items, false) },
-                    onMore = { actionTargetItem = it }
-                )
-            }
-
-            selectedPlaylist != null -> {
-                val pItems = allPlaylistItems.filter { it.playlistId == selectedPlaylist!!.id }
-                val models = pItems.map { pi ->
-                    MediaItemModel(
-                        id = "pl_${pi.id}",
-                        uri = pi.uri,
-                        title = pi.title,
-                        displayName = pi.title,
-                        mediaType = runCatching { MediaType.valueOf(pi.mediaType) }.getOrDefault(MediaType.AUDIO),
-                        folderName = selectedPlaylist!!.name,
-                        durationMs = pi.durationMs,
-                        artist = pi.artist,
-                        albumArtUri = pi.albumArtUri
+        val activeDrill = drillIn
+        if (activeDrill != null) {
+            when (activeDrill) {
+                is CollectionDrillIn.Folder -> {
+                    val liveFolder = filteredFolders.firstOrNull {
+                        it.name == activeDrill.folder.name && it.path == activeDrill.folder.path
+                    } ?: activeDrill.folder
+                    CompactMediaList(
+                        items = liveFolder.items,
+                        currentlyPlayingUri = currentlyPlayingUri,
+                        favoriteUris = favoriteUris,
+                        historyByUri = historyByUri,
+                        onPlay = { item -> onPlayMedia(item, liveFolder.items, false) },
+                        onMore = { item ->
+                            actionTargetItem = item
+                            actionQueue = liveFolder.items
+                        }
                     )
                 }
-                if (models.isEmpty()) {
-                    EmptyLibraryCard(
-                        title = "Empty Playlist",
-                        desc = "Open the menu on any audio track and tap \"Add to Playlist\".",
-                        onOpenFile = onOpenFilePicker
-                    )
-                } else {
-                    LazyColumn(
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(pItems, key = { it.id }) { pi ->
-                            val model = models.first { it.id == "pl_${pi.id}" }
-                            MediaRowCard(
-                                item = model,
-                                isFavorite = model.uri in favoriteUris,
-                                progressFraction = 0f,
-                                onClick = { onPlayMedia(model, models, false) },
-                                onMoreClick = { viewModel.removePlaylistItem(pi.id) },
-                                moreIcon = Icons.Default.Delete
-                            )
+
+                is CollectionDrillIn.Playlist -> {
+                    val pItems = allPlaylistItems.filter { it.playlistId == activeDrill.playlist.id }
+                    val models = pItems.map { pi ->
+                        allMediaByUri[pi.uri] ?: MediaItemModel(
+                            id = "pl_${pi.id}",
+                            uri = pi.uri,
+                            title = pi.title,
+                            displayName = pi.title,
+                            mediaType = runCatching { MediaType.valueOf(pi.mediaType) }.getOrDefault(MediaType.AUDIO),
+                            folderName = activeDrill.playlist.name,
+                            durationMs = pi.durationMs,
+                            artist = pi.artist,
+                            albumArtUri = pi.albumArtUri
+                        )
+                    }
+                    if (models.isEmpty()) {
+                        EmptyTabState(
+                            icon = Icons.Rounded.MusicNote,
+                            title = "Empty Playlist",
+                            desc = "Open the options menu on any video or song and tap \"Add to Playlist\".",
+                            actionLabel = stringResource(R.string.open_file_saf),
+                            onAction = onOpenFilePicker
+                        )
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(pItems, key = { it.id }) { pi ->
+                                val model = models.first { it.uri == pi.uri }
+                                CompactMediaRow(
+                                    item = model,
+                                    isFavorite = model.uri in favoriteUris,
+                                    isCurrentlyPlaying = model.uri == currentlyPlayingUri,
+                                    progressFraction = 0f,
+                                    onClick = { onPlayMedia(model, models, false) },
+                                    onMoreClick = { viewModel.removePlaylistItem(pi.id) },
+                                    moreIcon = Icons.Rounded.DeleteOutline,
+                                    moreContentDescription = "Remove from playlist"
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            selectedTab == LibraryTab.FOLDERS -> {
-                if (folders.isEmpty()) {
-                    EmptyLibraryCard(
-                        title = if (mediaType == MediaType.VIDEO) stringResource(R.string.empty_videos_title) else stringResource(R.string.empty_audio_title),
-                        desc = if (mediaType == MediaType.VIDEO) stringResource(R.string.empty_videos_desc) else stringResource(R.string.empty_audio_desc),
-                        onOpenFile = onOpenFilePicker
-                    )
-                } else {
-                    LazyColumn(
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        items(folders, key = { it.name + it.path }) { folder ->
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { selectedFolder = folder }
-                            ) {
+                CollectionDrillIn.Favorites -> {
+                    if (favoriteItems.isEmpty()) {
+                        EmptyTabState(
+                            icon = Icons.Rounded.Favorite,
+                            title = "No Favorites Yet",
+                            desc = "Mark any video or song as a favorite from its menu or the player screen.",
+                            actionLabel = stringResource(R.string.open_file_saf),
+                            onAction = onOpenFilePicker
+                        )
+                    } else {
+                        CompactMediaList(
+                            items = favoriteItems,
+                            currentlyPlayingUri = currentlyPlayingUri,
+                            favoriteUris = favoriteUris,
+                            historyByUri = historyByUri,
+                            onPlay = { item -> onPlayMedia(item, favoriteItems, false) },
+                            onMore = { item ->
+                                actionTargetItem = item
+                                actionQueue = favoriteItems
+                            }
+                        )
+                    }
+                }
+
+                CollectionDrillIn.Recent -> {
+                    if (recentItems.isEmpty()) {
+                        EmptyTabState(
+                            icon = Icons.Rounded.History,
+                            title = "No Recently Played Media",
+                            desc = "Videos and songs you play will appear here for quick resume.",
+                            actionLabel = stringResource(R.string.open_file_saf),
+                            onAction = onOpenFilePicker
+                        )
+                    } else {
+                        CompactMediaList(
+                            items = recentItems,
+                            currentlyPlayingUri = currentlyPlayingUri,
+                            favoriteUris = favoriteUris,
+                            historyByUri = historyByUri,
+                            onPlay = { item -> onPlayMedia(item, recentItems, false) },
+                            onMore = { item ->
+                                actionTargetItem = item
+                                actionQueue = recentItems
+                            }
+                        )
+                    }
+                }
+            }
+        } else {
+            AnimatedContent(
+                targetState = selectedTab,
+                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                label = "home_tab_content",
+                modifier = Modifier.weight(1f)
+            ) { tab ->
+                when (tab) {
+                    HomeTab.VIDEOS -> {
+                        if (filteredVideos.isEmpty()) {
+                            EmptyTabState(
+                                icon = Icons.Rounded.VideoLibrary,
+                                title = stringResource(R.string.empty_videos_title),
+                                desc = stringResource(R.string.empty_videos_desc),
+                                actionLabel = stringResource(R.string.open_file_saf),
+                                onAction = onOpenFilePicker
+                            )
+                        } else {
+                            CompactMediaList(
+                                items = filteredVideos,
+                                currentlyPlayingUri = currentlyPlayingUri,
+                                favoriteUris = favoriteUris,
+                                historyByUri = historyByUri,
+                                onPlay = { item -> onPlayMedia(item, filteredVideos, false) },
+                                onMore = { item ->
+                                    actionTargetItem = item
+                                    actionQueue = filteredVideos
+                                }
+                            )
+                        }
+                    }
+
+                    HomeTab.SONGS -> {
+                        if (filteredSongs.isEmpty()) {
+                            EmptyTabState(
+                                icon = Icons.Rounded.MusicNote,
+                                title = stringResource(R.string.empty_audio_title),
+                                desc = stringResource(R.string.empty_audio_desc),
+                                actionLabel = stringResource(R.string.open_file_saf),
+                                onAction = onOpenFilePicker
+                            )
+                        } else {
+                            CompactMediaList(
+                                items = filteredSongs,
+                                currentlyPlayingUri = currentlyPlayingUri,
+                                favoriteUris = favoriteUris,
+                                historyByUri = historyByUri,
+                                onPlay = { item -> onPlayMedia(item, filteredSongs, false) },
+                                onMore = { item ->
+                                    actionTargetItem = item
+                                    actionQueue = filteredSongs
+                                }
+                            )
+                        }
+                    }
+
+                    HomeTab.PLAYLISTS -> {
+                        LazyColumn(
+                            contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            item(key = "create_playlist_action") {
                                 Row(
-                                    modifier = Modifier.padding(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { showCreatePlaylistDialog = true }
+                                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                                        .testTag("create_playlist_button"),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Box(
                                         modifier = Modifier
                                             .size(48.dp)
                                             .clip(RoundedCornerShape(12.dp))
-                                            .background(MaterialTheme.colorScheme.primaryContainer),
+                                            .background(JitPlayBlue),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(Icons.Default.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                    }
-                                    Spacer(Modifier.width(14.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(folder.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(
-                                            "${folder.itemCount} files • ${FormatUtils.formatFileSize(folder.totalSizeBytes)}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        Icon(
+                                            imageVector = Icons.Rounded.Add,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(24.dp)
                                         )
                                     }
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(
+                                        text = stringResource(R.string.create_playlist),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onBackground
+                                    )
                                 }
+                            }
+
+                            item(key = "smart_favorites") {
+                                CompactPlaylistRow(
+                                    title = stringResource(R.string.tab_favorites),
+                                    subtitle = "${favoriteItems.size} items",
+                                    leadingIcon = Icons.Rounded.Favorite,
+                                    iconTint = Color(0xFFEF4444),
+                                    onClick = { drillIn = CollectionDrillIn.Favorites },
+                                    modifier = Modifier.testTag("playlist_favorites_row")
+                                )
+                            }
+
+                            item(key = "smart_recent") {
+                                CompactPlaylistRow(
+                                    title = stringResource(R.string.tab_recent),
+                                    subtitle = "${recentItems.size} items",
+                                    leadingIcon = Icons.Rounded.History,
+                                    iconTint = Color(0xFF10B981),
+                                    onClick = { drillIn = CollectionDrillIn.Recent },
+                                    modifier = Modifier.testTag("playlist_recent_row")
+                                )
+                            }
+
+                            items(playlists, key = { "pl_${it.id}" }) { pl ->
+                                val itemsInPl = allPlaylistItems.filter { it.playlistId == pl.id }
+                                val cover = itemsInPl.firstOrNull()?.let { first ->
+                                    allMediaByUri[first.uri] ?: MediaItemModel(
+                                        id = "cov_${first.id}",
+                                        uri = first.uri,
+                                        title = first.title,
+                                        displayName = first.title,
+                                        mediaType = runCatching { MediaType.valueOf(first.mediaType) }.getOrDefault(MediaType.AUDIO),
+                                        albumArtUri = first.albumArtUri
+                                    )
+                                }
+                                CompactPlaylistRow(
+                                    title = pl.name,
+                                    subtitle = "${itemsInPl.size} ${if (itemsInPl.size == 1) "track" else "tracks"}",
+                                    coverItem = cover,
+                                    onClick = { drillIn = CollectionDrillIn.Playlist(pl) },
+                                    onDeleteClick = { viewModel.deletePlaylist(pl.id) }
+                                )
                             }
                         }
                     }
-                }
-            }
 
-            selectedTab == LibraryTab.PLAYLISTS -> {
-                LazyColumn(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    item {
-                        FilledTonalButton(
-                            onClick = { showCreatePlaylistDialog = true },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("create_playlist_button")
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text(stringResource(R.string.create_playlist))
-                        }
-                    }
-                    items(playlists, key = { it.id }) { pl ->
-                        val count = allPlaylistItems.count { it.playlistId == pl.id }
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { selectedPlaylist = pl }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                    HomeTab.FOLDERS -> {
+                        if (filteredFolders.isEmpty()) {
+                            EmptyTabState(
+                                icon = Icons.Rounded.FolderOpen,
+                                title = "No Folders Found",
+                                desc = "Grant media access or add a folder manually to browse videos and songs by folder.",
+                                actionLabel = stringResource(R.string.add_folder_saf),
+                                onAction = onOpenFolderPicker
+                            )
+                        } else {
+                            LazyColumn(
+                                contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
+                                modifier = Modifier.fillMaxSize()
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(MaterialTheme.colorScheme.secondaryContainer),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(Icons.Default.PlaylistPlay, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                                }
-                                Spacer(Modifier.width(14.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(pl.name, style = MaterialTheme.typography.titleMedium)
-                                    Text("$count tracks", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                IconButton(onClick = { viewModel.deletePlaylist(pl.id) }) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Delete playlist", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                items(filteredFolders, key = { "${it.name}|${it.path}" }) { folder ->
+                                    CompactFolderRow(
+                                        folder = folder,
+                                        onClick = { drillIn = CollectionDrillIn.Folder(folder) }
+                                    )
                                 }
                             }
                         }
                     }
-                }
-            }
-
-            else -> {
-                if (displayedItems.isEmpty()) {
-                    EmptyLibraryCard(
-                        title = if (mediaType == MediaType.VIDEO) stringResource(R.string.empty_videos_title) else stringResource(R.string.empty_audio_title),
-                        desc = if (mediaType == MediaType.VIDEO) stringResource(R.string.empty_videos_desc) else stringResource(R.string.empty_audio_desc),
-                        onOpenFile = onOpenFilePicker
-                    )
-                } else {
-                    MediaListContent(
-                        items = displayedItems,
-                        favoriteUris = favoriteUris,
-                        historyByUri = historyByUri,
-                        onPlay = { item -> onPlayMedia(item, displayedItems, false) },
-                        onMore = { actionTargetItem = it }
-                    )
                 }
             }
         }
     }
 
-    // Item Action Sheet
+    // Item Action Bottom Sheet
     actionTargetItem?.let { item ->
-        ModalBottomSheet(onDismissRequest = { actionTargetItem = null }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(item.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    "${item.displayName} • ${FormatUtils.formatFileSize(item.sizeBytes)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(8.dp))
-
-                SheetActionRow(Icons.Default.PlayArrow, "Play") {
-                    actionTargetItem = null
-                    onPlayMedia(item, displayedItems, false)
-                }
-                if (item.mediaType == MediaType.VIDEO) {
-                    SheetActionRow(Icons.Default.Headphones, stringResource(R.string.background_play)) {
-                        actionTargetItem = null
-                        onPlayMedia(item, displayedItems, true)
-                    }
-                }
-                SheetActionRow(
-                    if (item.uri in favoriteUris) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                    if (item.uri in favoriteUris) "Remove from Favorites" else "Add to Favorites"
-                ) {
-                    viewModel.toggleFavorite(item)
-                    actionTargetItem = null
-                }
-                SheetActionRow(Icons.AutoMirrored.Filled.PlaylistAdd, stringResource(R.string.add_to_playlist)) {
-                    addToPlaylistItem = item
-                    actionTargetItem = null
-                }
-                if (!item.isNetwork) {
-                    SheetActionRow(Icons.Default.DriveFileRenameOutline, stringResource(R.string.rename)) {
-                        renameTargetItem = item
-                        actionTargetItem = null
-                    }
-                    SheetActionRow(Icons.Default.Share, stringResource(R.string.share)) {
-                        actionTargetItem = null
-                        onShareMedia(item)
-                    }
-                    SheetActionRow(Icons.Default.Lock, stringResource(R.string.move_to_vault)) {
-                        viewModel.moveItemToVault(item)
-                        actionTargetItem = null
-                    }
-                    SheetActionRow(Icons.Default.Delete, stringResource(R.string.delete), isDestructive = true) {
-                        deleteTargetItem = item
-                        actionTargetItem = null
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-            }
-        }
+        MediaActionBottomSheet(
+            item = item,
+            isFavorite = item.uri in favoriteUris,
+            onDismiss = { actionTargetItem = null },
+            onPlay = { onPlayMedia(item, actionQueue.ifEmpty { listOf(item) }, false) },
+            onPlayBackgroundAudio = { onPlayMedia(item, actionQueue.ifEmpty { listOf(item) }, true) },
+            onToggleFavorite = { viewModel.toggleFavorite(item) },
+            onAddToPlaylist = { addToPlaylistItem = item },
+            onRename = { renameTargetItem = item },
+            onShare = { onShareMedia(item) },
+            onMoveToVault = { viewModel.moveItemToVault(item) },
+            onDelete = { deleteTargetItem = item }
+        )
     }
 
-    // Rename Dialog
     renameTargetItem?.let { item ->
-        var text by remember(item) { mutableStateOf(item.title) }
-        AlertDialog(
-            onDismissRequest = { renameTargetItem = null },
-            title = { Text(stringResource(R.string.rename)) },
-            text = {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it },
-                    singleLine = true,
-                    label = { Text("New name") }
-                )
+        RenameMediaDialog(
+            item = item,
+            onConfirm = { newName ->
+                viewModel.renameMedia(item, newName)
+                renameTargetItem = null
             },
-            confirmButton = {
-                Button(onClick = {
-                    viewModel.renameMedia(item, text)
-                    renameTargetItem = null
-                }) { Text(stringResource(R.string.save)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { renameTargetItem = null }) { Text(stringResource(R.string.cancel)) }
-            }
+            onDismiss = { renameTargetItem = null }
         )
     }
 
-    // Delete Confirmation Dialog
     deleteTargetItem?.let { item ->
-        AlertDialog(
-            onDismissRequest = { deleteTargetItem = null },
-            title = { Text(stringResource(R.string.delete)) },
-            text = { Text("Permanently delete \"${item.displayName}\"?") },
-            confirmButton = {
-                Button(onClick = {
-                    viewModel.deleteMedia(item)
-                    deleteTargetItem = null
-                }) { Text(stringResource(R.string.delete)) }
+        DeleteMediaDialog(
+            item = item,
+            onConfirm = {
+                viewModel.deleteMedia(item)
+                deleteTargetItem = null
             },
-            dismissButton = {
-                TextButton(onClick = { deleteTargetItem = null }) { Text(stringResource(R.string.cancel)) }
-            }
+            onDismiss = { deleteTargetItem = null }
         )
     }
 
-    // Create Playlist Dialog
     if (showCreatePlaylistDialog) {
-        var name by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showCreatePlaylistDialog = false },
-            title = { Text(stringResource(R.string.create_playlist)) },
-            text = {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    singleLine = true,
-                    label = { Text("Playlist name") }
-                )
+        CreatePlaylistDialog(
+            onConfirm = { name ->
+                viewModel.createPlaylist(name)
+                showCreatePlaylistDialog = false
             },
-            confirmButton = {
-                Button(onClick = {
-                    viewModel.createPlaylist(name)
-                    showCreatePlaylistDialog = false
-                }) { Text(stringResource(R.string.save)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCreatePlaylistDialog = false }) { Text(stringResource(R.string.cancel)) }
-            }
+            onDismiss = { showCreatePlaylistDialog = false }
         )
     }
 
-    // Add to Playlist Picker
     addToPlaylistItem?.let { item ->
-        AlertDialog(
-            onDismissRequest = { addToPlaylistItem = null },
-            title = { Text(stringResource(R.string.add_to_playlist)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (playlists.isEmpty()) {
-                        Text("No playlists yet. Create one first.")
-                    } else {
-                        playlists.forEach { pl ->
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        viewModel.addItemToPlaylist(pl.id, item)
-                                        addToPlaylistItem = null
-                                    }
-                            ) {
-                                Text(pl.name, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.titleSmall)
-                            }
-                        }
-                    }
-                }
+        AddToPlaylistDialog(
+            playlists = playlists,
+            onSelectPlaylist = { pl ->
+                viewModel.addItemToPlaylist(pl.id, item)
+                addToPlaylistItem = null
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    addToPlaylistItem = null
-                    showCreatePlaylistDialog = true
-                }) { Text(stringResource(R.string.create_playlist)) }
+            onCreateNew = {
+                addToPlaylistItem = null
+                showCreatePlaylistDialog = true
             },
-            dismissButton = {
-                TextButton(onClick = { addToPlaylistItem = null }) { Text(stringResource(R.string.close)) }
-            }
+            onDismiss = { addToPlaylistItem = null }
         )
     }
 }
 
 @Composable
-private fun MediaListContent(
+private fun CompactMediaList(
     items: List<MediaItemModel>,
+    currentlyPlayingUri: String?,
     favoriteUris: Set<String>,
-    historyByUri: Map<String, com.example.data.local.PlaybackHistoryEntity>,
+    historyByUri: Map<String, PlaybackHistoryEntity>,
     onPlay: (MediaItemModel) -> Unit,
     onMore: (MediaItemModel) -> Unit
 ) {
     LazyColumn(
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(top = 2.dp, bottom = 24.dp),
         modifier = Modifier.fillMaxSize()
     ) {
         items(items, key = { it.id + it.uri }) { item ->
             val hist = historyByUri[item.uri]
-            val progress = if (hist != null && hist.durationMs > 0) {
+            val progress = if (hist != null && hist.durationMs > 0L) {
                 (hist.lastPositionMs.toFloat() / hist.durationMs.toFloat()).coerceIn(0f, 1f)
             } else 0f
-            MediaRowCard(
+
+            CompactMediaRow(
                 item = item,
                 isFavorite = item.uri in favoriteUris,
+                isCurrentlyPlaying = item.uri == currentlyPlayingUri,
                 progressFraction = progress,
                 onClick = { onPlay(item) },
                 onMoreClick = { onMore(item) }
@@ -733,133 +784,12 @@ private fun MediaListContent(
 }
 
 @Composable
-fun MediaRowCard(
-    item: MediaItemModel,
-    isFavorite: Boolean,
-    progressFraction: Float,
-    onClick: () -> Unit,
-    onMoreClick: () -> Unit,
-    moreIcon: androidx.compose.ui.graphics.vector.ImageVector = Icons.Default.MoreVert
-) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier.padding(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // Thumbnail / Artwork
-            Box(
-                modifier = Modifier
-                    .size(width = if (item.mediaType == MediaType.VIDEO) 84.dp else 56.dp, height = 56.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                contentAlignment = Alignment.Center
-            ) {
-                if (item.mediaType == MediaType.AUDIO) {
-                    Image(
-                        painter = painterResource(R.drawable.img_default_audio_art_1797374224652),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    if (!item.albumArtUri.isNullOrBlank()) {
-                        AsyncImage(
-                            model = item.albumArtUri,
-                            contentDescription = item.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.VideoFile,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-
-                if (item.durationMs > 0L) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(4.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.72f))
-                            .padding(horizontal = 5.dp, vertical = 1.dp)
-                    ) {
-                        Text(
-                            text = FormatUtils.formatDuration(item.durationMs),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = androidx.compose.ui.graphics.Color.White
-                        )
-                    }
-                }
-
-                if (progressFraction > 0.02f && item.mediaType == MediaType.VIDEO) {
-                    LinearProgressIndicator(
-                        progress = { progressFraction },
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .fillMaxWidth()
-                            .height(3.dp),
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
-
-            Spacer(Modifier.width(12.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(3.dp))
-                val subtitle = buildList {
-                    if (item.mediaType == MediaType.AUDIO && item.artist.isNotBlank()) add(item.artist)
-                    if (item.resolution.isNotBlank()) add(item.resolution)
-                    if (item.sizeBytes > 0) add(FormatUtils.formatFileSize(item.sizeBytes))
-                    if (item.folderName.isNotBlank()) add(item.folderName)
-                }.joinToString(" • ")
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            if (isFavorite) {
-                Icon(
-                    Icons.Default.Favorite,
-                    contentDescription = "Favorite",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-
-            IconButton(onClick = onMoreClick) {
-                Icon(moreIcon, contentDescription = "Options", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-    }
-}
-
-@Composable
-private fun EmptyLibraryCard(
+private fun EmptyTabState(
+    icon: ImageVector,
     title: String,
     desc: String,
-    onOpenFile: () -> Unit
+    actionLabel: String,
+    onAction: () -> Unit
 ) {
     Box(
         modifier = Modifier
@@ -869,56 +799,42 @@ private fun EmptyLibraryCard(
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(72.dp)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer),
+                    .size(64.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(JitPlayBlue.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    Icons.Default.MusicNote,
+                    imageVector = icon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(34.dp)
+                    tint = JitPlayBlue,
+                    modifier = Modifier.size(30.dp)
                 )
             }
-            Text(title, style = MaterialTheme.typography.titleLarge)
             Text(
-                desc,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onBackground
             )
-            FilledTonalButton(onClick = onOpenFile) {
-                Icon(Icons.Default.FileOpen, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.open_file_saf))
+            Text(
+                text = desc,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(4.dp))
+            Button(
+                onClick = onAction,
+                colors = ButtonDefaults.buttonColors(containerColor = JitPlayBlue, contentColor = Color.White),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text(actionLabel)
             }
         }
-    }
-}
-
-@Composable
-private fun SheetActionRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    isDestructive: Boolean = false,
-    onClick: () -> Unit
-) {
-    val tint = if (isDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Icon(icon, contentDescription = null, tint = tint)
-        Text(label, style = MaterialTheme.typography.bodyLarge, color = tint)
     }
 }

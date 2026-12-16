@@ -1,8 +1,8 @@
 <resources>
     <string name="app_name">JitPlay</string>
     <string name="nav_videos">वीडियो</string>
+    <string name="nav_songs">गाने</string>
     <string name="nav_audio">ऑडियो</string>
-    <string name="nav_network">नेटवर्क</string>
     <string name="nav_vault">निजी फ़ोल्डर</string>
     <string name="nav_settings">सेटिंग्स</string>
 
@@ -26,7 +26,7 @@
     <string name="rescan_library">फिर से स्कैन करें</string>
 
     <string name="empty_videos_title">कोई वीडियो नहीं मिला</string>
-    <string name="empty_videos_desc">स्थानीय MP4, MKV, AVI, MOV, WebM, FLV या TS वीडियो चलाने के लिए फ़ाइल चुनें, या नेटवर्क टैब से URL स्ट्रीम करें।</string>
+    <string name="empty_videos_desc">स्थानीय MP4, MKV, AVI, MOV, WebM, FLV या TS वीडियो चलाने के लिए फ़ाइल चुनें या मीडिया अनुमति दें।</string>
     <string name="empty_audio_title">कोई ऑडियो ट्रैक नहीं मिला</string>
     <string name="empty_audio_desc">MP3, FLAC, WAV, AAC, OGG या M4A चलाने के लिए फ़ाइल चुनें या ऑडियो अनुमति दें।</string>
 
@@ -83,6 +83,8 @@
     <string name="vault_import_media">वॉल्ट में मीडिया जोड़ें</string>
     <string name="vault_wrong_pin">गलत पासकोड। पुनः प्रयास करें।</string>
 
+    <string name="settings_privacy_security">गोपनीयता और सुरक्षा</string>
+    <string name="private_folder_desc">पासकोड से सुरक्षित निजी मीडिया</string>
     <string name="settings_appearance">दिखावट</string>
     <string name="theme_mode">थीम</string>
     <string name="theme_amoled">AMOLED ब्लैक</string>

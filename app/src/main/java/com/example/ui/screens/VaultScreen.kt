@@ -22,12 +22,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -52,11 +55,15 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.model.MediaItemModel
+import com.example.ui.components.CompactMediaRow
+import com.example.ui.theme.JitPlayBlue
 import com.example.viewmodel.AuraViewModel
 
 @Composable
 fun VaultScreen(
     viewModel: AuraViewModel,
+    currentlyPlayingUri: String?,
+    onBack: () -> Unit,
     onImportMediaToVault: () -> Unit,
     onPlayVaultMedia: (MediaItemModel, List<MediaItemModel>) -> Unit
 ) {
@@ -66,66 +73,108 @@ fun VaultScreen(
     val vaultItems by viewModel.vaultItems.collectAsStateWithLifecycle()
 
     if (!unlocked) {
-        VaultPinGate(
-            isSettingUp = !settings.hasVaultPin,
-            errorKey = vaultError,
-            onCreatePin = { viewModel.setupVaultPin(it) },
-            onUnlockPin = { viewModel.unlockVault(it) }
-        )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 4.dp, end = 16.dp, top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack, modifier = Modifier.testTag("vault_back_button")) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                }
+                Text(
+                    text = stringResource(R.string.vault_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            VaultPinGate(
+                isSettingUp = !settings.hasVaultPin,
+                errorKey = vaultError,
+                onCreatePin = { viewModel.setupVaultPin(it) },
+                onUnlockPin = { viewModel.unlockVault(it) }
+            )
+        }
         return
     }
 
     var deleteItem by remember { mutableStateOf<MediaItemModel?>(null) }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(start = 4.dp, end = 14.dp, top = 6.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            IconButton(onClick = onBack, modifier = Modifier.testTag("vault_back_button")) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+            }
             Column(modifier = Modifier.weight(1f)) {
-                Text(stringResource(R.string.vault_title), style = MaterialTheme.typography.headlineMedium)
                 Text(
-                    "${vaultItems.size} private files • Hidden from system gallery & history",
-                    style = MaterialTheme.typography.labelMedium,
+                    text = stringResource(R.string.vault_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "${vaultItems.size} private files • Hidden from gallery & history",
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             OutlinedButton(
                 onClick = { viewModel.lockVault() },
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 modifier = Modifier.testTag("vault_lock_button")
             ) {
-                Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.vault_lock))
+                Text(stringResource(R.string.vault_lock), style = MaterialTheme.typography.labelLarge)
             }
         }
 
         FilledTonalButton(
             onClick = onImportMediaToVault,
+            shape = RoundedCornerShape(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
                 .testTag("vault_import_button")
         ) {
-            Icon(Icons.Default.Add, contentDescription = null)
+            Icon(Icons.Rounded.Add, contentDescription = null)
             Spacer(Modifier.width(8.dp))
             Text(stringResource(R.string.vault_import_media))
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
 
         if (vaultItems.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Icon(
-                        Icons.Default.Shield,
+                        imageVector = Icons.Rounded.Shield,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(56.dp)
+                        tint = JitPlayBlue,
+                        modifier = Modifier.size(54.dp)
                     )
-                    Text("Your Private Vault is Empty", style = MaterialTheme.typography.titleMedium)
+                    Text("Your Private Folder is Empty", style = MaterialTheme.typography.titleMedium)
                     Text(
                         "Imported videos and audio files are stored inside app-private storage with .nomedia isolation and never logged in Recent History.",
                         style = MaterialTheme.typography.bodySmall,
@@ -136,17 +185,19 @@ fun VaultScreen(
             }
         } else {
             LazyColumn(
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
+                modifier = Modifier.fillMaxSize()
             ) {
                 items(vaultItems, key = { it.id }) { item ->
-                    MediaRowCard(
+                    CompactMediaRow(
                         item = item,
                         isFavorite = false,
+                        isCurrentlyPlaying = item.uri == currentlyPlayingUri,
                         progressFraction = 0f,
                         onClick = { onPlayVaultMedia(item, vaultItems) },
                         onMoreClick = { deleteItem = item },
-                        moreIcon = Icons.Default.Delete
+                        moreIcon = Icons.Rounded.DeleteOutline,
+                        moreContentDescription = "Delete from vault"
                     )
                 }
             }
@@ -156,8 +207,8 @@ fun VaultScreen(
     deleteItem?.let { item ->
         AlertDialog(
             onDismissRequest = { deleteItem = null },
-            title = { Text("Delete from Vault") },
-            text = { Text("Permanently remove \"${item.displayName}\" from the Private Vault?") },
+            title = { Text("Delete from Private Folder") },
+            text = { Text("Permanently remove \"${item.displayName}\" from the Private Folder?") },
             confirmButton = {
                 Button(onClick = {
                     viewModel.deleteMedia(item)
@@ -197,10 +248,15 @@ private fun VaultPinGate(
                 modifier = Modifier
                     .size(72.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
+                    .background(JitPlayBlue.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(34.dp))
+                Icon(
+                    imageVector = Icons.Rounded.Lock,
+                    contentDescription = null,
+                    tint = JitPlayBlue,
+                    modifier = Modifier.size(34.dp)
+                )
             }
 
             Text(
@@ -222,7 +278,7 @@ private fun VaultPinGate(
                         modifier = Modifier
                             .size(16.dp)
                             .clip(CircleShape)
-                            .background(if (filled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest)
+                            .background(if (filled) JitPlayBlue else MaterialTheme.colorScheme.surfaceContainerHighest)
                             .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
                     )
                 }
@@ -266,7 +322,11 @@ private fun VaultPinGate(
                                     if (key == "⌫") {
                                         Icon(Icons.AutoMirrored.Filled.Backspace, contentDescription = "Backspace")
                                     } else {
-                                        Text(key, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            key,
+                                            style = MaterialTheme.typography.headlineSmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
                                     }
                                 }
                             }
@@ -298,6 +358,7 @@ private fun VaultPinGate(
                     }
                 },
                 enabled = enteredPin.length >= 4,
+                colors = ButtonDefaults.buttonColors(containerColor = JitPlayBlue, contentColor = Color.White),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("vault_submit_pin_button")
