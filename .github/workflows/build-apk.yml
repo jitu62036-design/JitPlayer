@@ -1,4 +1,4 @@
-name: Build and Publish Debug APK
+name: Build and Publish Signed APK
 
 on:
   push:
@@ -10,8 +10,8 @@ permissions:
   contents: write
 
 jobs:
-  build-debug-apk:
-    name: Build and Publish Debug APK
+  build-signed-apk:
+    name: Build and Publish Signed Release APK
     runs-on: ubuntu-latest
 
     steps:
@@ -68,124 +68,185 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Create temporary debug keystore
+      - name: Decode and validate permanent signing keystore
+        id: decode_keystore
         shell: bash
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
 
-          KEYSTORE_PATH="./debug.keystore"
-          KEYTOOL_BIN="${JAVA_HOME}/bin/keytool"
+          MISSING=0
+          if [[ -z "${SIGNING_KEYSTORE_BASE64:-}" ]]; then
+            echo "::error::Missing required GitHub Actions secret: SIGNING_KEYSTORE_BASE64"
+            MISSING=1
+          fi
+          if [[ -z "${STORE_PASSWORD:-}" ]]; then
+            echo "::error::Missing required GitHub Actions secret: STORE_PASSWORD"
+            MISSING=1
+          fi
+          if [[ -z "${KEY_PASSWORD:-}" ]]; then
+            echo "::error::Missing required GitHub Actions secret: KEY_PASSWORD"
+            MISSING=1
+          fi
+          if [[ "${MISSING}" -ne 0 ]]; then
+            echo "::error::Refusing to generate a temporary keystore. Configure permanent signing secrets in Repository Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
 
+          KEYSTORE_FILE="${RUNNER_TEMP}/jitplay-release-upload.jks"
+          printf '%s' "${SIGNING_KEYSTORE_BASE64}" | tr -d '\r\n ' | base64 --decode > "${KEYSTORE_FILE}"
+          chmod 600 "${KEYSTORE_FILE}"
+
+          if [[ ! -s "${KEYSTORE_FILE}" ]]; then
+            echo "::error::Decoded keystore file is empty. Verify that SIGNING_KEYSTORE_BASE64 contains valid base64 data."
+            exit 1
+          fi
+
+          KEYTOOL_BIN="${JAVA_HOME}/bin/keytool"
           if [[ ! -x "${KEYTOOL_BIN}" ]]; then
             echo "::error::keytool was not found at ${KEYTOOL_BIN}."
             exit 1
           fi
 
-          if [[ -f "${KEYSTORE_PATH}" ]]; then
-            echo "Debug keystore already exists; skipping generation."
-          else
-            echo "Generating temporary debug keystore..."
-            "${KEYTOOL_BIN}" -genkeypair -noprompt \
-              -keystore "${KEYSTORE_PATH}" \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -dname "CN=Android Debug,O=Android,C=US" \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 >/dev/null
-          fi
-
-          if [[ ! -f "${KEYSTORE_PATH}" || ! -s "${KEYSTORE_PATH}" ]]; then
-            echo "::error::Failed to create temporary debug keystore at ${KEYSTORE_PATH}."
+          CERT_INFO="$("${KEYTOOL_BIN}" -list -v -keystore "${KEYSTORE_FILE}" -storepass:env STORE_PASSWORD -alias upload)"
+          KEYSTORE_TYPE="$(echo "${CERT_INFO}" | sed -nE 's/^[[:space:]]*Keystore type:[[:space:]]*([A-Za-z0-9_-]+).*/\1/p' | head -n 1 | tr '[:lower:]' '[:upper:]')"
+          if [[ "${KEYSTORE_TYPE}" == "PKCS12" && "${STORE_PASSWORD}" != "${KEY_PASSWORD}" ]]; then
+            echo "::error::PKCS12 keystores require STORE_PASSWORD and KEY_PASSWORD to be identical. Set both GitHub Actions secrets to the same password."
             exit 1
           fi
 
-          echo "Temporary debug keystore verified."
+          KEYSTORE_SHA256="$(echo "${CERT_INFO}" | sed -nE 's/^[[:space:]]*SHA256:[[:space:]]*([0-9A-Fa-f:]+).*/\1/p' | head -n 1 | tr '[:lower:]' '[:upper:]')"
 
-      - name: Build debug APK
+          if [[ -z "${KEYSTORE_SHA256}" ]]; then
+            echo "::error::Could not read SHA-256 fingerprint for alias 'upload' from the permanent keystore. Confirm the keystore alias is 'upload' and STORE_PASSWORD is correct."
+            exit 1
+          fi
+
+          echo "KEYSTORE_PATH=${KEYSTORE_FILE}" >> "${GITHUB_ENV}"
+          echo "keystore_sha256=${KEYSTORE_SHA256}" >> "${GITHUB_OUTPUT}"
+          echo "Permanent signing keystore verified (alias: upload, SHA-256: ${KEYSTORE_SHA256})"
+
+      - name: Read app version metadata
+        id: app_version
         shell: bash
         run: |
           set -euo pipefail
-          gradle :app:assembleDebug --stacktrace --no-daemon
 
-      - name: Verify debug APK
+          VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          VERSION_CODE="$(sed -nE 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' app/build.gradle.kts | head -n 1)"
+          APP_ID="$(sed -nE 's/^[[:space:]]*applicationId[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)"
+
+          if [[ -z "${VERSION_NAME}" || -z "${VERSION_CODE}" || -z "${APP_ID}" ]]; then
+            echo "::error::Failed to parse versionName, versionCode, or applicationId from app/build.gradle.kts."
+            exit 1
+          fi
+
+          echo "version_name=${VERSION_NAME}" >> "${GITHUB_OUTPUT}"
+          echo "version_code=${VERSION_CODE}" >> "${GITHUB_OUTPUT}"
+          echo "application_id=${APP_ID}" >> "${GITHUB_OUTPUT}"
+          echo "Detected JitPlay v${VERSION_NAME} (versionCode=${VERSION_CODE}, applicationId=${APP_ID})"
+
+      - name: Build signed release APK
         shell: bash
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          gradle :app:assembleRelease --stacktrace --no-daemon
+
+      - name: Verify signed APK integrity and certificate consistency
+        id: verify_apk
+        shell: bash
+        env:
+          EXPECTED_CERT_SHA256: ${{ secrets.SIGNING_CERT_SHA256 }}
+          KEYSTORE_SHA256: ${{ steps.decode_keystore.outputs.keystore_sha256 }}
         run: |
           set -euo pipefail
 
-          EXPECTED_APK="app/build/outputs/apk/debug/app-debug.apk"
+          EXPECTED_APK="app/build/outputs/apk/release/app-release.apk"
           APK_SEARCH_DIR="app/build/outputs/apk"
 
-          if [[ ! -e "${EXPECTED_APK}" ]]; then
-            echo "::error::Expected debug APK not found at ${EXPECTED_APK}."
+          if [[ ! -f "${EXPECTED_APK}" || ! -s "${EXPECTED_APK}" ]]; then
+            echo "::error::Expected signed release APK not found or empty at ${EXPECTED_APK}."
             if [[ -d "${APK_SEARCH_DIR}" ]]; then
-              echo "Discovered APK files inside ${APK_SEARCH_DIR}:"
               find "${APK_SEARCH_DIR}" -type f -name '*.apk' -print || true
-            else
-              echo "Directory ${APK_SEARCH_DIR} does not exist."
             fi
             exit 1
           fi
 
-          if [[ ! -f "${EXPECTED_APK}" ]]; then
-            echo "::error::${EXPECTED_APK} is not a regular file."
+          APKSIGNER_BIN="$(find "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}/build-tools" -maxdepth 2 -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [[ -n "${APKSIGNER_BIN}" && -x "${APKSIGNER_BIN}" ]]; then
+            VERIFY_OUT="$("${APKSIGNER_BIN}" verify --verbose --print-certs "${EXPECTED_APK}")"
+            echo "${VERIFY_OUT}"
+            RAW_HEX="$(echo "${VERIFY_OUT}" | sed -nE 's/.*certificate SHA-256 digest:[[:space:]]*([0-9A-Fa-f]+).*/\1/p' | head -n 1 | tr '[:lower:]' '[:upper:]')"
+            APK_SHA256="$(echo "${RAW_HEX}" | sed -E 's/(..)/\1:/g; s/:$//')"
+          else
+            VERIFY_OUT="$("${JAVA_HOME}/bin/keytool" -printcert -jarfile "${EXPECTED_APK}")"
+            echo "${VERIFY_OUT}"
+            APK_SHA256="$(echo "${VERIFY_OUT}" | sed -nE 's/^[[:space:]]*SHA256:[[:space:]]*([0-9A-Fa-f:]+).*/\1/p' | head -n 1 | tr '[:lower:]' '[:upper:]')"
+          fi
+
+          if [[ -z "${APK_SHA256}" ]]; then
+            echo "::error::Failed to verify signing certificate on ${EXPECTED_APK}."
             exit 1
           fi
 
-          if [[ ! -s "${EXPECTED_APK}" ]]; then
-            echo "::error::${EXPECTED_APK} is empty."
+          if [[ "${APK_SHA256}" != "${KEYSTORE_SHA256}" ]]; then
+            echo "::error::Built APK certificate (${APK_SHA256}) does not match permanent keystore certificate (${KEYSTORE_SHA256})."
             exit 1
           fi
 
-          if [[ "${EXPECTED_APK}" != *.apk ]]; then
-            echo "::error::${EXPECTED_APK} does not have the .apk extension."
-            exit 1
+          if [[ -n "${EXPECTED_CERT_SHA256:-}" ]]; then
+            NORMALIZED_EXPECTED="$(echo "${EXPECTED_CERT_SHA256}" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')"
+            if [[ "${NORMALIZED_EXPECTED}" != *:* ]]; then
+              NORMALIZED_EXPECTED="$(echo "${NORMALIZED_EXPECTED}" | sed -E 's/(..)/\1:/g; s/:$//')"
+            fi
+            if [[ "${APK_SHA256}" != "${NORMALIZED_EXPECTED}" ]]; then
+              echo "::error::Certificate pin mismatch! Expected SIGNING_CERT_SHA256=${NORMALIZED_EXPECTED}, got ${APK_SHA256}."
+              exit 1
+            fi
+            echo "Matched pinned SIGNING_CERT_SHA256 secret."
           fi
 
-          echo "Verified debug APK: ${EXPECTED_APK} ($(stat -c%s "${EXPECTED_APK}") bytes)"
+          echo "apk_sha256=${APK_SHA256}" >> "${GITHUB_OUTPUT}"
+          echo "Verified signed release APK: ${EXPECTED_APK} ($(stat -c%s "${EXPECTED_APK}") bytes, SHA-256: ${APK_SHA256})"
 
-      - name: Upload debug APK artifact
+      - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: jitplay-signed-apk
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
       - name: Prepare APK release asset
         id: prepare_release_asset
         shell: bash
+        env:
+          VERSION_NAME: ${{ steps.app_version.outputs.version_name }}
         run: |
           set -euo pipefail
 
-          SOURCE_APK="app/build/outputs/apk/debug/app-debug.apk"
+          SOURCE_APK="app/build/outputs/apk/release/app-release.apk"
           if [[ ! -f "${SOURCE_APK}" || ! -s "${SOURCE_APK}" ]]; then
-            echo "::error::Verified debug APK is missing at ${SOURCE_APK}."
+            echo "::error::Verified signed APK is missing at ${SOURCE_APK}."
             exit 1
           fi
 
-          RAW_REPO_NAME="${GITHUB_REPOSITORY#*/}"
-          SAFE_REPO_NAME="$(echo "${RAW_REPO_NAME}" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')"
-          if [[ -z "${SAFE_REPO_NAME}" ]]; then
-            SAFE_REPO_NAME="android-app"
-          fi
-
-          ASSET_NAME="${SAFE_REPO_NAME}-debug-build-${GITHUB_RUN_NUMBER}.apk"
+          ASSET_NAME="jitplay-v${VERSION_NAME}-build-${GITHUB_RUN_NUMBER}.apk"
           RELEASE_DIR="$(mktemp -d "${RUNNER_TEMP}/apk-release-XXXXXX")"
           ASSET_PATH="${RELEASE_DIR}/${ASSET_NAME}"
 
           cp -- "${SOURCE_APK}" "${ASSET_PATH}"
 
-          if [[ ! -f "${ASSET_PATH}" || ! -s "${ASSET_PATH}" || "${ASSET_PATH}" != *.apk ]]; then
-            echo "::error::Failed to prepare APK release asset at ${ASSET_PATH}."
-            exit 1
-          fi
-
           echo "asset_path=${ASSET_PATH}" >> "${GITHUB_OUTPUT}"
           echo "asset_name=${ASSET_NAME}" >> "${GITHUB_OUTPUT}"
           echo "Prepared release asset: ${ASSET_NAME}"
 
-      - name: Publish APK to GitHub Releases
+      - name: Publish signed APK to GitHub Releases
         id: publish_release
         continue-on-error: true
         shell: bash
@@ -193,6 +254,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ASSET_PATH: ${{ steps.prepare_release_asset.outputs.asset_path }}
           ASSET_NAME: ${{ steps.prepare_release_asset.outputs.asset_name }}
+          VERSION_NAME: ${{ steps.app_version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.app_version.outputs.version_code }}
+          APP_ID: ${{ steps.app_version.outputs.application_id }}
+          APK_SHA256: ${{ steps.verify_apk.outputs.apk_sha256 }}
         run: |
           set -euo pipefail
 
@@ -200,28 +265,31 @@ jobs:
             echo "::warning::GitHub CLI (gh) is not available on this runner."
             exit 1
           fi
-          gh --version
 
-          if [[ -z "${ASSET_PATH:-}" || ! -f "${ASSET_PATH}" || ! -s "${ASSET_PATH}" || "${ASSET_PATH}" != *.apk ]]; then
-            echo "::warning::Prepared APK release asset is missing or invalid; skipping release creation."
-            exit 1
+          BASE_TAG="v${VERSION_NAME}"
+          if gh release view "${BASE_TAG}" >/dev/null 2>&1; then
+            RELEASE_TAG="v${VERSION_NAME}-build.${GITHUB_RUN_NUMBER}"
+            RELEASE_TITLE="JitPlay v${VERSION_NAME} (Build #${GITHUB_RUN_NUMBER})"
+          else
+            RELEASE_TAG="${BASE_TAG}"
+            RELEASE_TITLE="JitPlay v${VERSION_NAME}"
           fi
-
-          RELEASE_TAG="debug-apk-build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          RELEASE_TITLE="Debug APK Build #${GITHUB_RUN_NUMBER}"
 
           echo "release_tag=${RELEASE_TAG}" >> "${GITHUB_OUTPUT}"
           echo "release_title=${RELEASE_TITLE}" >> "${GITHUB_OUTPUT}"
 
           RELEASE_NOTES="$(cat <<EOF
-          Automatically generated debug APK built by GitHub Actions.
+          Signed release APK for **JitPlay v${VERSION_NAME}**.
 
+          - **Version Name:** ${VERSION_NAME}
+          - **versionCode:** ${VERSION_CODE}
+          - **Application ID:** \`${APP_ID}\`
           - **Workflow Run Number:** ${GITHUB_RUN_NUMBER}
-          - **Workflow Run Attempt:** ${GITHUB_RUN_ATTEMPT}
           - **Source Commit SHA:** ${GITHUB_SHA}
-          - **APK Filename:** ${ASSET_NAME}
+          - **APK Filename:** \`${ASSET_NAME}\`
+          - **Signing Certificate SHA-256:** \`${APK_SHA256}\`
 
-          > **Testing Build Notice:** This APK is intended for testing only. It is **not** a Google Play Store production release and is signed only with a temporary debug keystore.
+          Signed with the permanent JitPlay release keystore so all future versions can update in-place without uninstalling or losing user data.
           EOF
           )"
 
@@ -231,7 +299,7 @@ jobs:
             --notes "${RELEASE_NOTES}" \
             --latest
 
-      - name: Report APK download result
+      - name: Report APK release summary
         if: ${{ steps.publish_release.outcome == 'success' || steps.publish_release.outcome == 'failure' }}
         shell: bash
         env:
@@ -240,36 +308,28 @@ jobs:
           RELEASE_TAG: ${{ steps.publish_release.outputs.release_tag }}
           RELEASE_TITLE: ${{ steps.publish_release.outputs.release_title }}
           ASSET_NAME: ${{ steps.prepare_release_asset.outputs.asset_name }}
+          APK_SHA256: ${{ steps.verify_apk.outputs.apk_sha256 }}
         run: |
           set -euo pipefail
 
           if [[ "${RELEASE_OUTCOME}" == "success" ]]; then
             RELEASE_URL="$(gh release view "${RELEASE_TAG}" --json url --jq '.url')"
-            echo "Release Tag: ${RELEASE_TAG}"
-            echo "Release Title: ${RELEASE_TITLE}"
-            echo "Release URL: ${RELEASE_URL}"
-            echo "APK Asset Filename: ${ASSET_NAME}"
-
             {
-              echo "## Debug APK Build & Release Summary"
+              echo "## Signed APK Build & Release Summary"
               echo ""
-              echo "- **Status:** Build, artifact upload, and GitHub Release publishing succeeded."
+              echo "- **Status:** Build, signature verification, artifact upload, and GitHub Release publishing succeeded."
               echo "- **Release Title:** ${RELEASE_TITLE}"
               echo "- **Release Tag:** \`${RELEASE_TAG}\`"
               echo "- **APK Asset Filename:** \`${ASSET_NAME}\`"
+              echo "- **Signer SHA-256:** \`${APK_SHA256}\`"
               echo "- **Direct GitHub Release Page:** ${RELEASE_URL}"
-              echo ""
-              echo "Download the APK directly from the **Assets** section on the GitHub Release page above."
-              echo "The normal GitHub Actions artifact (\`app-debug-apk\`) is also available as a backup."
             } >> "${GITHUB_STEP_SUMMARY}"
           else
-            echo "::warning::GitHub Release publishing failed, but the debug APK build succeeded and the GitHub Actions artifact 'app-debug-apk' remains available."
-
-            {
-              echo "## Debug APK Build Summary (Release Publishing Warning)"
-              echo ""
-              echo "> **Warning:** GitHub Release publishing failed. The debug APK build and artifact upload **succeeded**."
-              echo ""
-              echo "- **Backup Download:** Download the debug APK from the GitHub Actions artifact named \`app-debug-apk\` attached to this workflow run."
-            } >> "${GITHUB_STEP_SUMMARY}"
+            echo "::warning::GitHub Release publishing failed, but the signed APK build succeeded and the artifact 'jitplay-signed-apk' is available."
           fi
+
+      - name: Cleanup signing keystore
+        if: always()
+        shell: bash
+        run: |
+          rm -f "${RUNNER_TEMP}/jitplay-release-upload.jks"

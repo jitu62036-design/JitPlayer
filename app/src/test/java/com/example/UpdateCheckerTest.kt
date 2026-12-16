@@ -1,9 +1,11 @@
 package com.example
 
+import com.example.updater.ApkVerifier
 import com.example.updater.GitHubReleaseInfo
 import com.example.updater.GitHubReleaseUpdater
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -12,10 +14,28 @@ class UpdateCheckerTest {
     @Test
     fun permanentGitHubOwnerAndAppIdentityArePreservedForV1_2() {
         assertEquals("jitu62036-design", BuildConfig.UPDATE_GITHUB_OWNER)
+        assertEquals("jitu62036-design/JitPlayer", BuildConfig.UPDATE_GITHUB_REPO)
         assertEquals("com.aistudio.auraplay.vqkrmx", BuildConfig.APPLICATION_ID)
         assertEquals(3, BuildConfig.VERSION_CODE)
         assertEquals("1.2", BuildConfig.VERSION_NAME)
         assertEquals("v1.2", BuildConfig.RELEASE_TAG)
+    }
+
+    @Test
+    fun apkVerifierStrictlyEnforcesMatchingSigningCertificates() {
+        val permanentCert = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99"
+        val temporaryCert = "11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00"
+
+        // Same permanent keystore across builds -> in-place update permitted
+        assertEquals(
+            permanentCert,
+            ApkVerifier.findMatchingSignerSha256(setOf(permanentCert), setOf(permanentCert))
+        )
+
+        // Different keystore -> strictly rejected (never bypassed)
+        assertNull(ApkVerifier.findMatchingSignerSha256(setOf(permanentCert), setOf(temporaryCert)))
+        assertNull(ApkVerifier.findMatchingSignerSha256(emptySet(), setOf(permanentCert)))
+        assertNull(ApkVerifier.findMatchingSignerSha256(setOf(permanentCert), emptySet()))
     }
 
     @Test

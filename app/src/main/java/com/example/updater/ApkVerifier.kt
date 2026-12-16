@@ -82,10 +82,12 @@ object ApkVerifier {
             )
         }
 
-        val matchingCert = installedCerts.intersect(archiveCerts).firstOrNull()
+        val matchingCert = findMatchingSignerSha256(installedCerts, archiveCerts)
         if (matchingCert == null) {
+            val installedShort = installedCerts.first().take(17)
+            val archiveShort = archiveCerts.first().take(17)
             return ApkVerificationResult.Failed(
-                "Signing certificate mismatch. This APK was signed with a different key than the installed app (for example, a fresh temporary debug keystore), so Android cannot install it as an in-place update without losing data.",
+                "Signing certificate mismatch (installed: $installedShort…, downloaded: $archiveShort…). This APK was signed with a different key than the installed app, so Android cannot install it over the current build without losing data.",
                 isSignatureMismatch = true
             )
         }
@@ -97,6 +99,14 @@ object ApkVerifier {
             versionName = archiveInfo.versionName ?: archiveVersionCode.toString(),
             signerSha256 = matchingCert
         )
+    }
+
+    internal fun findMatchingSignerSha256(
+        installedCerts: Set<String>,
+        archiveCerts: Set<String>
+    ): String? {
+        if (installedCerts.isEmpty() || archiveCerts.isEmpty()) return null
+        return installedCerts.intersect(archiveCerts).firstOrNull()
     }
 
     @Suppress("DEPRECATION")

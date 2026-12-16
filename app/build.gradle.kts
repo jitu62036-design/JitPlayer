@@ -20,7 +20,9 @@ android {
     versionName = "1.2"
 
     val updateGithubOwner = "jitu62036-design"
-    val updateGithubRepo = (System.getenv("GITHUB_REPOSITORY") ?: "").trim()
+    val updateGithubRepo = (System.getenv("GITHUB_REPOSITORY") ?: "jitu62036-design/JitPlayer")
+      .trim()
+      .ifBlank { "jitu62036-design/JitPlayer" }
     val githubBuildRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toLongOrNull() ?: 0L
     buildConfigField("String", "UPDATE_GITHUB_OWNER", "\"$updateGithubOwner\"")
     buildConfigField("String", "UPDATE_GITHUB_REPO", "\"$updateGithubRepo\"")
