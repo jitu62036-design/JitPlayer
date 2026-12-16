@@ -2,16 +2,29 @@ name: Build and Publish Signed APK
 
 on:
   push:
-    branches:
-      - main
   workflow_dispatch:
+    inputs:
+      release_notes:
+        description: 'Optional release notes for this stable GitHub Release'
+        required: false
+        default: ''
+        type: string
+      overwrite_existing_release:
+        description: 'Replace APK asset if release tag already exists'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
 
+concurrency:
+  group: jitplay-apk-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
 jobs:
   build-signed-apk:
-    name: Build and Publish Signed Release APK
+    name: ${{ github.event_name == 'workflow_dispatch' && 'Build & Publish Stable APK' || 'Build Signed Testing APK' }}
     runs-on: ubuntu-latest
 
     steps:
@@ -26,12 +39,11 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Verify Java environment
+      - name: Verify Java and Python tooling
         shell: bash
         run: |
           set -euo pipefail
 
-          echo "JAVA_HOME=${JAVA_HOME:-}"
           if [[ -z "${JAVA_HOME:-}" ]]; then
             echo "::error::JAVA_HOME is not set."
             exit 1
@@ -41,25 +53,19 @@ jobs:
           echo "${JAVA_VERSION_OUTPUT}"
 
           VERSION_STRING="$(echo "${JAVA_VERSION_OUTPUT}" | sed -nE 's/.*version "([^"]+)".*/\1/p' | head -n 1)"
-          if [[ -z "${VERSION_STRING}" ]]; then
-            echo "::error::Could not detect the active Java version."
-            exit 1
-          fi
-
           if [[ "${VERSION_STRING}" == 1.* ]]; then
             MAJOR_VERSION="$(echo "${VERSION_STRING}" | cut -d'.' -f2)"
           else
             MAJOR_VERSION="$(echo "${VERSION_STRING}" | cut -d'.' -f1 | sed -E 's/[^0-9].*$//')"
           fi
 
-          if ! [[ "${MAJOR_VERSION}" =~ ^[0-9]+$ ]]; then
-            echo "::error::Failed to parse Java major version from '${VERSION_STRING}'."
+          if ! [[ "${MAJOR_VERSION}" =~ ^[0-9]+$ ]] || (( MAJOR_VERSION < 17 )); then
+            echo "::error::Java 17 or newer is required (detected '${VERSION_STRING:-unknown}')."
             exit 1
           fi
 
-          echo "Detected Java major version: ${MAJOR_VERSION}"
-          if (( MAJOR_VERSION < 17 )); then
-            echo "::error::Java 17 or newer is required, but detected Java ${MAJOR_VERSION}."
+          if ! command -v python3 >/dev/null 2>&1; then
+            echo "::error::python3 is required for Base64 keystore validation."
             exit 1
           fi
 
@@ -75,35 +81,86 @@ jobs:
           SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          SIGNING_CERT_SHA256: ${{ secrets.SIGNING_CERT_SHA256 }}
         run: |
           set -euo pipefail
 
           MISSING=0
-          if [[ -z "${SIGNING_KEYSTORE_BASE64:-}" ]]; then
-            echo "::error::Missing required GitHub Actions secret: SIGNING_KEYSTORE_BASE64"
-            MISSING=1
-          fi
-          if [[ -z "${STORE_PASSWORD:-}" ]]; then
-            echo "::error::Missing required GitHub Actions secret: STORE_PASSWORD"
-            MISSING=1
-          fi
-          if [[ -z "${KEY_PASSWORD:-}" ]]; then
-            echo "::error::Missing required GitHub Actions secret: KEY_PASSWORD"
-            MISSING=1
-          fi
+          for VAR_NAME in SIGNING_KEYSTORE_BASE64 STORE_PASSWORD KEY_PASSWORD SIGNING_CERT_SHA256; do
+            if [[ -z "${!VAR_NAME:-}" ]]; then
+              echo "::error::Missing required GitHub Actions secret: ${VAR_NAME}"
+              MISSING=1
+            fi
+          done
           if [[ "${MISSING}" -ne 0 ]]; then
-            echo "::error::Refusing to generate a temporary keystore. Configure permanent signing secrets in Repository Settings -> Secrets and variables -> Actions."
+            echo "::error::Refusing to generate a temporary keystore. Ensure SIGNING_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD, and SIGNING_CERT_SHA256 are configured in Repository Settings -> Secrets and variables -> Actions."
             exit 1
           fi
 
           KEYSTORE_FILE="${RUNNER_TEMP}/jitplay-release-upload.jks"
-          printf '%s' "${SIGNING_KEYSTORE_BASE64}" | tr -d '\r\n ' | base64 --decode > "${KEYSTORE_FILE}"
-          chmod 600 "${KEYSTORE_FILE}"
+          export KEYSTORE_FILE
 
-          if [[ ! -s "${KEYSTORE_FILE}" ]]; then
-            echo "::error::Decoded keystore file is empty. Verify that SIGNING_KEYSTORE_BASE64 contains valid base64 data."
-            exit 1
-          fi
+          python3 - <<'PY'
+          import base64
+          import binascii
+          import os
+          import re
+          import sys
+
+          raw = os.environ.get("SIGNING_KEYSTORE_BASE64", "").strip()
+          if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ("'", '"'):
+              raw = raw[1:-1].strip()
+          lines = [
+              ln for ln in raw.splitlines()
+              if not ln.strip().startswith("-----")
+          ]
+          cleaned = "".join(lines).strip()
+          if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ("'", '"'):
+              cleaned = cleaned[1:-1].strip()
+          if ";base64," in cleaned[:64]:
+              cleaned = cleaned.split(";base64,", 1)[1]
+
+          cleaned = re.sub(r"\s+", "", cleaned)
+          if not cleaned:
+              print("::error::SIGNING_KEYSTORE_BASE64 is empty after removing whitespace.", file=sys.stderr)
+              sys.exit(1)
+
+          cleaned = cleaned.replace("-", "+").replace("_", "/")
+          if not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", cleaned):
+              print("::error::SIGNING_KEYSTORE_BASE64 contains invalid non-Base64 characters.", file=sys.stderr)
+              sys.exit(1)
+
+          rem = len(cleaned) % 4
+          if rem == 1:
+              print("::error::SIGNING_KEYSTORE_BASE64 has an invalid Base64 length.", file=sys.stderr)
+              sys.exit(1)
+          elif rem in (2, 3):
+              cleaned += "=" * (4 - rem)
+
+          try:
+              decoded = base64.b64decode(cleaned, validate=True)
+          except (binascii.Error, ValueError) as exc:
+              print(f"::error::Failed to decode SIGNING_KEYSTORE_BASE64: {exc}", file=sys.stderr)
+              sys.exit(1)
+
+          if len(decoded) < 128:
+              print(f"::error::Decoded keystore is unexpectedly small ({len(decoded)} bytes).", file=sys.stderr)
+              sys.exit(1)
+
+          magic = decoded[:4]
+          is_jks = magic == b"\xfe\xed\xfe\xed"
+          is_jceks = magic == b"\xce\xce\xce\xce"
+          is_pkcs12 = decoded[0:1] == b"\x30"
+          if not (is_jks or is_jceks or is_pkcs12):
+              print("::error::Decoded data does not have a valid Android keystore header (expected PKCS12/JKS/JCEKS).", file=sys.stderr)
+              sys.exit(1)
+
+          out_path = os.path.abspath(os.environ["KEYSTORE_FILE"])
+          with open(out_path, "wb") as f:
+              f.write(decoded)
+          os.chmod(out_path, 0o600)
+          print(f"Decoded permanent keystore ({len(decoded)} bytes).")
+          PY
 
           KEYTOOL_BIN="${JAVA_HOME}/bin/keytool"
           if [[ ! -x "${KEYTOOL_BIN}" ]]; then
@@ -111,23 +168,55 @@ jobs:
             exit 1
           fi
 
-          CERT_INFO="$("${KEYTOOL_BIN}" -list -v -keystore "${KEYSTORE_FILE}" -storepass:env STORE_PASSWORD -alias upload)"
+          if ! CERT_INFO="$("${KEYTOOL_BIN}" -list -v -keystore "${KEYSTORE_FILE}" -storepass:env STORE_PASSWORD -alias upload 2>&1)"; then
+            if "${KEYTOOL_BIN}" -list -keystore "${KEYSTORE_FILE}" -storepass:env STORE_PASSWORD >/dev/null 2>&1; then
+              echo "::error::Permanent keystore opened successfully, but alias 'upload' was not found."
+            else
+              echo "::error::Failed to open permanent keystore with STORE_PASSWORD."
+            fi
+            exit 1
+          fi
+
           KEYSTORE_TYPE="$(echo "${CERT_INFO}" | sed -nE 's/^[[:space:]]*Keystore type:[[:space:]]*([A-Za-z0-9_-]+).*/\1/p' | head -n 1 | tr '[:lower:]' '[:upper:]')"
+          ENTRY_TYPE="$(echo "${CERT_INFO}" | sed -nE 's/^[[:space:]]*Entry type:[[:space:]]*(.+)$/\1/p' | head -n 1)"
+
+          if [[ -n "${ENTRY_TYPE}" && "${ENTRY_TYPE}" != *"PrivateKeyEntry"* ]]; then
+            echo "::error::Keystore alias 'upload' must be a PrivateKeyEntry (found: ${ENTRY_TYPE})."
+            exit 1
+          fi
+
           if [[ "${KEYSTORE_TYPE}" == "PKCS12" && "${STORE_PASSWORD}" != "${KEY_PASSWORD}" ]]; then
-            echo "::error::PKCS12 keystores require STORE_PASSWORD and KEY_PASSWORD to be identical. Set both GitHub Actions secrets to the same password."
+            echo "::error::PKCS12 keystores require STORE_PASSWORD and KEY_PASSWORD to match."
             exit 1
           fi
 
           KEYSTORE_SHA256="$(echo "${CERT_INFO}" | sed -nE 's/^[[:space:]]*SHA256:[[:space:]]*([0-9A-Fa-f:]+).*/\1/p' | head -n 1 | tr '[:lower:]' '[:upper:]')"
-
           if [[ -z "${KEYSTORE_SHA256}" ]]; then
-            echo "::error::Could not read SHA-256 fingerprint for alias 'upload' from the permanent keystore. Confirm the keystore alias is 'upload' and STORE_PASSWORD is correct."
+            echo "::error::Could not extract SHA-256 fingerprint for alias 'upload' from the permanent keystore."
+            exit 1
+          fi
+
+          NORMALIZED_EXPECTED="$(python3 - <<'PY'
+          import os, re, sys
+          raw = os.environ.get("SIGNING_CERT_SHA256", "").strip()
+          raw = re.sub(r"^sha-?256\s*[:=]\s*", "", raw, flags=re.IGNORECASE)
+          hex_only = re.sub(r"[^0-9A-Fa-f]", "", raw).upper()
+          if not re.fullmatch(r"[0-9A-F]{64}", hex_only):
+              print("::error::SIGNING_CERT_SHA256 must be a valid 64-character hex SHA-256 fingerprint.", file=sys.stderr)
+              sys.exit(1)
+          print(":".join(hex_only[i:i+2] for i in range(0, 64, 2)))
+          PY
+          )"
+
+          if [[ "${KEYSTORE_SHA256}" != "${NORMALIZED_EXPECTED}" ]]; then
+            echo "::error::Decoded keystore SHA-256 (${KEYSTORE_SHA256}) does not match SIGNING_CERT_SHA256 (${NORMALIZED_EXPECTED})."
             exit 1
           fi
 
           echo "KEYSTORE_PATH=${KEYSTORE_FILE}" >> "${GITHUB_ENV}"
           echo "keystore_sha256=${KEYSTORE_SHA256}" >> "${GITHUB_OUTPUT}"
-          echo "Permanent signing keystore verified (alias: upload, SHA-256: ${KEYSTORE_SHA256})"
+          echo "expected_sha256=${NORMALIZED_EXPECTED}" >> "${GITHUB_OUTPUT}"
+          echo "Permanent keystore validated (${KEYSTORE_TYPE:-unknown}, alias: upload, SHA-256: ${KEYSTORE_SHA256})."
 
       - name: Read app version metadata
         id: app_version
@@ -147,9 +236,9 @@ jobs:
           echo "version_name=${VERSION_NAME}" >> "${GITHUB_OUTPUT}"
           echo "version_code=${VERSION_CODE}" >> "${GITHUB_OUTPUT}"
           echo "application_id=${APP_ID}" >> "${GITHUB_OUTPUT}"
-          echo "Detected JitPlay v${VERSION_NAME} (versionCode=${VERSION_CODE}, applicationId=${APP_ID})"
+          echo "Building JitPlay v${VERSION_NAME} (versionCode=${VERSION_CODE}, applicationId=${APP_ID}, event=${GITHUB_EVENT_NAME})"
 
-      - name: Build signed release APK
+      - name: Build signed APK
         shell: bash
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -158,23 +247,19 @@ jobs:
           set -euo pipefail
           gradle :app:assembleRelease --stacktrace --no-daemon
 
-      - name: Verify signed APK integrity and certificate consistency
+      - name: Verify APK signing certificate before upload or release
         id: verify_apk
         shell: bash
         env:
-          EXPECTED_CERT_SHA256: ${{ secrets.SIGNING_CERT_SHA256 }}
           KEYSTORE_SHA256: ${{ steps.decode_keystore.outputs.keystore_sha256 }}
+          EXPECTED_SHA256: ${{ steps.decode_keystore.outputs.expected_sha256 }}
         run: |
           set -euo pipefail
 
           EXPECTED_APK="app/build/outputs/apk/release/app-release.apk"
-          APK_SEARCH_DIR="app/build/outputs/apk"
-
           if [[ ! -f "${EXPECTED_APK}" || ! -s "${EXPECTED_APK}" ]]; then
-            echo "::error::Expected signed release APK not found or empty at ${EXPECTED_APK}."
-            if [[ -d "${APK_SEARCH_DIR}" ]]; then
-              find "${APK_SEARCH_DIR}" -type f -name '*.apk' -print || true
-            fi
+            echo "::error::Expected signed APK not found or empty at ${EXPECTED_APK}."
+            find app/build/outputs/apk -type f -name '*.apk' -print 2>/dev/null || true
             exit 1
           fi
 
@@ -195,35 +280,16 @@ jobs:
             exit 1
           fi
 
-          if [[ "${APK_SHA256}" != "${KEYSTORE_SHA256}" ]]; then
-            echo "::error::Built APK certificate (${APK_SHA256}) does not match permanent keystore certificate (${KEYSTORE_SHA256})."
+          if [[ "${APK_SHA256}" != "${KEYSTORE_SHA256}" || "${APK_SHA256}" != "${EXPECTED_SHA256}" ]]; then
+            echo "::error::APK signing certificate mismatch! Built APK=${APK_SHA256}, Keystore=${KEYSTORE_SHA256}, Secret=${EXPECTED_SHA256}"
             exit 1
           fi
 
-          if [[ -n "${EXPECTED_CERT_SHA256:-}" ]]; then
-            NORMALIZED_EXPECTED="$(echo "${EXPECTED_CERT_SHA256}" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')"
-            if [[ "${NORMALIZED_EXPECTED}" != *:* ]]; then
-              NORMALIZED_EXPECTED="$(echo "${NORMALIZED_EXPECTED}" | sed -E 's/(..)/\1:/g; s/:$//')"
-            fi
-            if [[ "${APK_SHA256}" != "${NORMALIZED_EXPECTED}" ]]; then
-              echo "::error::Certificate pin mismatch! Expected SIGNING_CERT_SHA256=${NORMALIZED_EXPECTED}, got ${APK_SHA256}."
-              exit 1
-            fi
-            echo "Matched pinned SIGNING_CERT_SHA256 secret."
-          fi
-
           echo "apk_sha256=${APK_SHA256}" >> "${GITHUB_OUTPUT}"
-          echo "Verified signed release APK: ${EXPECTED_APK} ($(stat -c%s "${EXPECTED_APK}") bytes, SHA-256: ${APK_SHA256})"
+          echo "Verified signed APK: ${EXPECTED_APK} ($(stat -c%s "${EXPECTED_APK}") bytes, SHA-256: ${APK_SHA256})"
 
-      - name: Upload signed APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: jitplay-signed-apk
-          path: app/build/outputs/apk/release/app-release.apk
-          if-no-files-found: error
-
-      - name: Prepare APK release asset
-        id: prepare_release_asset
+      - name: Prepare verified APK file
+        id: prepare_apk
         shell: bash
         env:
           VERSION_NAME: ${{ steps.app_version.outputs.version_name }}
@@ -231,105 +297,127 @@ jobs:
           set -euo pipefail
 
           SOURCE_APK="app/build/outputs/apk/release/app-release.apk"
-          if [[ ! -f "${SOURCE_APK}" || ! -s "${SOURCE_APK}" ]]; then
-            echo "::error::Verified signed APK is missing at ${SOURCE_APK}."
-            exit 1
+          OUT_DIR="${RUNNER_TEMP}/apk-out"
+          mkdir -p "${OUT_DIR}"
+
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            APK_NAME="jitplay-v${VERSION_NAME}.apk"
+          else
+            SHORT_SHA="${GITHUB_SHA:0:7}"
+            APK_NAME="jitplay-testing-v${VERSION_NAME}-run-${GITHUB_RUN_NUMBER}-${SHORT_SHA}.apk"
           fi
 
-          ASSET_NAME="jitplay-v${VERSION_NAME}-build-${GITHUB_RUN_NUMBER}.apk"
-          RELEASE_DIR="$(mktemp -d "${RUNNER_TEMP}/apk-release-XXXXXX")"
-          ASSET_PATH="${RELEASE_DIR}/${ASSET_NAME}"
+          APK_PATH="${OUT_DIR}/${APK_NAME}"
+          cp -- "${SOURCE_APK}" "${APK_PATH}"
 
-          cp -- "${SOURCE_APK}" "${ASSET_PATH}"
+          echo "apk_path=${APK_PATH}" >> "${GITHUB_OUTPUT}"
+          echo "apk_name=${APK_NAME}" >> "${GITHUB_OUTPUT}"
+          echo "Prepared verified APK: ${APK_NAME}"
 
-          echo "asset_path=${ASSET_PATH}" >> "${GITHUB_OUTPUT}"
-          echo "asset_name=${ASSET_NAME}" >> "${GITHUB_OUTPUT}"
-          echo "Prepared release asset: ${ASSET_NAME}"
+      - name: Upload signed APK to GitHub Actions Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ github.event_name == 'workflow_dispatch' && 'jitplay-stable-apk' || 'jitplay-testing-apk' }}
+          path: ${{ steps.prepare_apk.outputs.apk_path }}
+          if-no-files-found: error
 
-      - name: Publish signed APK to GitHub Releases
+      - name: Publish stable APK to GitHub Releases (manual trigger only)
         id: publish_release
-        continue-on-error: true
+        if: ${{ github.event_name == 'workflow_dispatch' }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          ASSET_PATH: ${{ steps.prepare_release_asset.outputs.asset_path }}
-          ASSET_NAME: ${{ steps.prepare_release_asset.outputs.asset_name }}
+          APK_PATH: ${{ steps.prepare_apk.outputs.apk_path }}
+          APK_NAME: ${{ steps.prepare_apk.outputs.apk_name }}
           VERSION_NAME: ${{ steps.app_version.outputs.version_name }}
           VERSION_CODE: ${{ steps.app_version.outputs.version_code }}
           APP_ID: ${{ steps.app_version.outputs.application_id }}
           APK_SHA256: ${{ steps.verify_apk.outputs.apk_sha256 }}
+          CUSTOM_NOTES: ${{ inputs.release_notes }}
+          OVERWRITE_EXISTING: ${{ inputs.overwrite_existing_release }}
         run: |
           set -euo pipefail
 
-          if ! command -v gh >/dev/null 2>&1; then
-            echo "::warning::GitHub CLI (gh) is not available on this runner."
-            exit 1
-          fi
-
-          BASE_TAG="v${VERSION_NAME}"
-          if gh release view "${BASE_TAG}" >/dev/null 2>&1; then
-            RELEASE_TAG="v${VERSION_NAME}-build.${GITHUB_RUN_NUMBER}"
-            RELEASE_TITLE="JitPlay v${VERSION_NAME} (Build #${GITHUB_RUN_NUMBER})"
-          else
-            RELEASE_TAG="${BASE_TAG}"
-            RELEASE_TITLE="JitPlay v${VERSION_NAME}"
-          fi
+          RELEASE_TAG="v${VERSION_NAME}"
+          RELEASE_TITLE="JitPlay v${VERSION_NAME}"
 
           echo "release_tag=${RELEASE_TAG}" >> "${GITHUB_OUTPUT}"
           echo "release_title=${RELEASE_TITLE}" >> "${GITHUB_OUTPUT}"
 
+          NOTES_SECTION=""
+          if [[ -n "${CUSTOM_NOTES:-}" ]]; then
+            NOTES_SECTION="${CUSTOM_NOTES}"$'\n\n'
+          fi
+
           RELEASE_NOTES="$(cat <<EOF
-          Signed release APK for **JitPlay v${VERSION_NAME}**.
+          ${NOTES_SECTION}Stable release APK for **JitPlay v${VERSION_NAME}**.
 
           - **Version Name:** ${VERSION_NAME}
           - **versionCode:** ${VERSION_CODE}
           - **Application ID:** \`${APP_ID}\`
-          - **Workflow Run Number:** ${GITHUB_RUN_NUMBER}
           - **Source Commit SHA:** ${GITHUB_SHA}
-          - **APK Filename:** \`${ASSET_NAME}\`
+          - **APK Filename:** \`${APK_NAME}\`
           - **Signing Certificate SHA-256:** \`${APK_SHA256}\`
 
-          Signed with the permanent JitPlay release keystore so all future versions can update in-place without uninstalling or losing user data.
+          Signed with the permanent JitPlay release keystore so all future updates install in-place without losing user data.
           EOF
           )"
 
-          gh release create "${RELEASE_TAG}" "${ASSET_PATH}" \
-            --target "${GITHUB_SHA}" \
-            --title "${RELEASE_TITLE}" \
-            --notes "${RELEASE_NOTES}" \
-            --latest
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            if [[ "${OVERWRITE_EXISTING}" == "true" ]]; then
+              gh release upload "${RELEASE_TAG}" "${APK_PATH}" --clobber
+              gh release edit "${RELEASE_TAG}" \
+                --title "${RELEASE_TITLE}" \
+                --notes "${RELEASE_NOTES}" \
+                --latest
+            else
+              echo "::error::GitHub Release '${RELEASE_TAG}' already exists. Bump versionName/versionCode in app/build.gradle.kts before publishing a new version, or set overwrite_existing_release=true."
+              exit 1
+            fi
+          else
+            gh release create "${RELEASE_TAG}" "${APK_PATH}" \
+              --target "${GITHUB_SHA}" \
+              --title "${RELEASE_TITLE}" \
+              --notes "${RELEASE_NOTES}" \
+              --latest
+          fi
 
-      - name: Report APK release summary
-        if: ${{ steps.publish_release.outcome == 'success' || steps.publish_release.outcome == 'failure' }}
+      - name: Write workflow summary
+        if: ${{ success() }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_OUTCOME: ${{ steps.publish_release.outcome }}
-          RELEASE_TAG: ${{ steps.publish_release.outputs.release_tag }}
-          RELEASE_TITLE: ${{ steps.publish_release.outputs.release_title }}
-          ASSET_NAME: ${{ steps.prepare_release_asset.outputs.asset_name }}
+          VERSION_NAME: ${{ steps.app_version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.app_version.outputs.version_code }}
+          APP_ID: ${{ steps.app_version.outputs.application_id }}
+          APK_NAME: ${{ steps.prepare_apk.outputs.apk_name }}
           APK_SHA256: ${{ steps.verify_apk.outputs.apk_sha256 }}
+          RELEASE_TAG: ${{ steps.publish_release.outputs.release_tag }}
         run: |
           set -euo pipefail
-
-          if [[ "${RELEASE_OUTCOME}" == "success" ]]; then
-            RELEASE_URL="$(gh release view "${RELEASE_TAG}" --json url --jq '.url')"
-            {
-              echo "## Signed APK Build & Release Summary"
+          {
+            if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+              RELEASE_URL="$(gh release view "${RELEASE_TAG}" --json url --jq '.url')"
+              echo "## Stable Release APK Published"
               echo ""
-              echo "- **Status:** Build, signature verification, artifact upload, and GitHub Release publishing succeeded."
-              echo "- **Release Title:** ${RELEASE_TITLE}"
+              echo "- **Channel:** Stable Release (manual trigger)"
               echo "- **Release Tag:** \`${RELEASE_TAG}\`"
-              echo "- **APK Asset Filename:** \`${ASSET_NAME}\`"
-              echo "- **Signer SHA-256:** \`${APK_SHA256}\`"
-              echo "- **Direct GitHub Release Page:** ${RELEASE_URL}"
-            } >> "${GITHUB_STEP_SUMMARY}"
-          else
-            echo "::warning::GitHub Release publishing failed, but the signed APK build succeeded and the artifact 'jitplay-signed-apk' is available."
-          fi
+              echo "- **Release URL:** ${RELEASE_URL}"
+            else
+              echo "## Signed Testing APK Built"
+              echo ""
+              echo "- **Channel:** Testing Build (automatic push — Actions Artifact only)"
+              echo "- **Artifact Name:** \`jitplay-testing-apk\`"
+              echo "- **User Notification:** None (no GitHub Release published)"
+            fi
+            echo "- **App Version:** v${VERSION_NAME} (versionCode ${VERSION_CODE})"
+            echo "- **Application ID:** \`${APP_ID}\`"
+            echo "- **APK Filename:** \`${APK_NAME}\`"
+            echo "- **Verified Signing SHA-256:** \`${APK_SHA256}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"
 
-      - name: Cleanup signing keystore
+      - name: Cleanup signing keystore and temp files
         if: always()
         shell: bash
         run: |
-          rm -f "${RUNNER_TEMP}/jitplay-release-upload.jks"
+          rm -rf "${RUNNER_TEMP}/jitplay-release-upload.jks" "${RUNNER_TEMP}/apk-out"
