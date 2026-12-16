@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">AuraPlay</string>
+    <string name="app_name">JitPlay</string>
     <string name="nav_videos">वीडियो</string>
     <string name="nav_audio">ऑडियो</string>
     <string name="nav_network">नेटवर्क</string>
@@ -116,9 +116,9 @@
     <string name="update_downloading">अपडेट डाउनलोड हो रहा है…</string>
     <string name="update_verifying">APK अखंडता और हस्ताक्षर सत्यापित हो रहे हैं…</string>
     <string name="update_install_permission_title">इंस्टॉल अनुमति आवश्यक है</string>
-    <string name="update_install_permission_desc">एंड्रॉइड सेटिंग्स में AuraPlay को अपडेट इंस्टॉल करने की अनुमति दें, फिर इंस्टॉल पर टैप करें।</string>
+    <string name="update_install_permission_desc">एंड्रॉइड सेटिंग्स में JitPlay को अपडेट इंस्टॉल करने की अनुमति दें, फिर इंस्टॉल पर टैप करें।</string>
     <string name="update_open_install_settings">इंस्टॉल अनुमति दें</string>
     <string name="update_install_ready">सत्यापित अपडेट इंस्टॉल करें</string>
-    <string name="update_notif_channel_name">ऐप अपडेट</string>
-    <string name="update_notif_channel_desc">GitHub पर नया AuraPlay संस्करण उपलब्ध होने पर सूचना।</string>
+    <string name="update_notif_channel_name">JitPlay ऐप अपडेट</string>
+    <string name="update_notif_channel_desc">GitHub पर नया JitPlay संस्करण उपलब्ध होने पर सूचना।</string>
 </resources>

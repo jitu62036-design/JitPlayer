@@ -188,16 +188,41 @@ fun LibraryScreen(
                     modifier = Modifier.weight(1f)
                 )
             } else {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (mediaType == MediaType.VIDEO) stringResource(R.string.nav_videos) else stringResource(R.string.nav_audio),
-                        style = MaterialTheme.typography.headlineMedium
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_jitplay_icon),
+                        contentDescription = stringResource(R.string.app_name),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
                     )
-                    Text(
-                        text = "${allItems.size} items • ${folders.size} folders",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Column {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.app_name),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "• ${if (mediaType == MediaType.VIDEO) stringResource(R.string.nav_videos) else stringResource(R.string.nav_audio)}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Text(
+                            text = "${allItems.size} items • ${folders.size} folders",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 

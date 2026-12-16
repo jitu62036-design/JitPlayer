@@ -578,7 +578,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     fun setGithubRepo(rawRepo: String): Boolean {
         val clean = rawRepo.trim().removePrefix("https://github.com/").removeSuffix("/")
         if (clean.isNotEmpty() && !updater.isValidRepoFormat(clean)) {
-            _snackbarMessages.tryEmit("Use owner/repo format (e.g. username/auraplay)")
+            _snackbarMessages.tryEmit("Use owner/repo format (e.g. username/jitplay)")
             return false
         }
         viewModelScope.launch {

@@ -231,7 +231,7 @@ class PlaybackController(
             .build()
 
         val httpFactory = OkHttpDataSource.Factory(okHttpClient)
-            .setUserAgent("AuraPlay/1.1 (Android; Media3)")
+            .setUserAgent("JitPlay/1.1 (Android; Media3)")
 
         val defaultFactory = DefaultDataSource.Factory(appContext, httpFactory)
         val smbFactory = SmbDataSource.Factory { id ->

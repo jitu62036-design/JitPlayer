@@ -1,5 +1,5 @@
 {
-  "name": "AuraPlay",
+  "name": "JitPlay",
   "description": "A modern, lightweight Android video and audio player powered by Media3 ExoPlayer with gesture controls, equalizer, local library, private vault, and network streaming.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

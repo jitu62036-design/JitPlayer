@@ -53,7 +53,7 @@ class GitHubReleaseUpdater(private val context: Context) {
                 .url(apiUrl)
                 .header("Accept", "application/vnd.github+json")
                 .header("X-GitHub-Api-Version", "2022-11-28")
-                .header("User-Agent", "AuraPlay-Android/${BuildConfig.VERSION_NAME}")
+                .header("User-Agent", "JitPlay-Android/${BuildConfig.VERSION_NAME}")
                 .get()
                 .build()
 
@@ -162,7 +162,7 @@ class GitHubReleaseUpdater(private val context: Context) {
                 .substringAfterLast('\\')
                 .replace(Regex("[^A-Za-z0-9._-]"), "_")
                 .let { if (it.endsWith(".apk", ignoreCase = true)) it else "$it.apk" }
-                .ifBlank { "auraplay-update.apk" }
+                .ifBlank { "jitplay-update.apk" }
 
             val targetFile = File(dir, safeName)
             if (!targetFile.canonicalPath.startsWith(dir.canonicalPath + File.separator)) {
@@ -171,7 +171,7 @@ class GitHubReleaseUpdater(private val context: Context) {
 
             val request = Request.Builder()
                 .url(release.apkDownloadUrl)
-                .header("User-Agent", "AuraPlay-Android/${BuildConfig.VERSION_NAME}")
+                .header("User-Agent", "JitPlay-Android/${BuildConfig.VERSION_NAME}")
                 .get()
                 .build()
 

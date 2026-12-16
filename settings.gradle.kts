@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "AuraPlay"
+rootProject.name = "JitPlay"
 
 include(":app")

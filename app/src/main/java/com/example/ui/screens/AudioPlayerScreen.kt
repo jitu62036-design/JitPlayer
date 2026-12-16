@@ -145,8 +145,9 @@ fun AudioPlayerScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
                     )
+                    val appName = stringResource(R.string.app_name)
                     Text(
-                        text = item?.folderName?.ifBlank { "AuraPlay" } ?: "AuraPlay",
+                        text = item?.folderName?.ifBlank { appName } ?: appName,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

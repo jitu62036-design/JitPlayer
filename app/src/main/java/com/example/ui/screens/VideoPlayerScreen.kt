@@ -642,7 +642,7 @@ fun VideoPlayerScreen(
 
                         Column(modifier = Modifier.weight(1f).padding(horizontal = 4.dp)) {
                             Text(
-                                text = uiState.currentItem?.title ?: "AuraPlay",
+                                text = uiState.currentItem?.title ?: stringResource(R.string.app_name),
                                 color = Color.White,
                                 style = MaterialTheme.typography.titleMedium,
                                 maxLines = 1,
