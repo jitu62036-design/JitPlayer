@@ -25,6 +25,7 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.session.MediaController
@@ -151,6 +152,7 @@ class PlaybackController(
     private var holdGestureJob: Job? = null
     private var holdOriginalSpeed: Float = 1.0f
     private var holdOriginalPlayWhenReady: Boolean = false
+    private var holdOriginalSeekParameters: SeekParameters = SeekParameters.DEFAULT
 
     private val okHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -690,6 +692,7 @@ class PlaybackController(
         if (activeHoldMode == HoldGestureMode.NONE) {
             holdOriginalSpeed = _uiState.value.playbackSpeed
             holdOriginalPlayWhenReady = player.playWhenReady || player.isPlaying
+            holdOriginalSeekParameters = runCatching { player.seekParameters }.getOrDefault(SeekParameters.DEFAULT)
         }
 
         holdGestureJob?.cancel()
@@ -720,7 +723,12 @@ class PlaybackController(
                     return
                 }
 
+                pendingSeekTargetMs = null
                 runCatching {
+                    player.setSeekParameters(holdOriginalSeekParameters)
+                    if (player.playbackState == Player.STATE_IDLE && stateSnapshot.queue.isNotEmpty()) {
+                        player.prepare()
+                    }
                     player.playbackParameters = PlaybackParameters(HOLD_SPEED_MULTIPLIER)
                     player.playWhenReady = true
                 }
@@ -760,15 +768,18 @@ class PlaybackController(
             }
 
             HoldGestureMode.REWIND_2X -> {
-                // Media3/ExoPlayer does not support negative playback speeds, so pause forward
-                // playback and issue continuous backward seeks at 2x wall-clock speed.
+                // Media3/ExoPlayer does not support negative playback speeds, so pause normal
+                // playback and issue continuous backward seeks at 2x wall-clock speed using
+                // CLOSEST_SYNC for fast, stutter-free scrubbing frames.
+                val startPos = (pendingSeekTargetMs ?: player.currentPosition).coerceAtLeast(0L)
                 runCatching {
                     player.playWhenReady = false
                     player.playbackParameters = PlaybackParameters(holdOriginalSpeed)
+                    player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
                 }
 
-                var virtualPosMs = (pendingSeekTargetMs ?: player.currentPosition).coerceAtLeast(0L)
-                var lastIssuedSeekMs = virtualPosMs
+                var virtualPosMs = startPos
+                var lastIssuedSeekMs = startPos
                 var lastTickRealMs = SystemClock.elapsedRealtime()
 
                 holdGestureJob = scope.launch {
@@ -811,7 +822,8 @@ class PlaybackController(
     fun stopTemporaryHoldGesture() {
         holdGestureJob?.cancel()
         holdGestureJob = null
-        val wasActive = activeHoldMode != HoldGestureMode.NONE
+        val previousMode = activeHoldMode
+        val wasActive = previousMode != HoldGestureMode.NONE
         activeHoldMode = HoldGestureMode.NONE
 
         if (!wasActive) {
@@ -823,13 +835,19 @@ class PlaybackController(
 
         val restoredSpeed = holdOriginalSpeed.coerceIn(0.25f, 4.0f)
         val restoredPlayWhenReady = holdOriginalPlayWhenReady
+        val restoredSeekParams = holdOriginalSeekParameters
         val player = exoPlayer
         if (player != null) {
+            val currentPos = (pendingSeekTargetMs ?: player.currentPosition).coerceAtLeast(0L)
             runCatching {
+                player.setSeekParameters(restoredSeekParams)
+                if (previousMode == HoldGestureMode.REWIND_2X) {
+                    // Land cleanly on the exact rewound timestamp after CLOSEST_SYNC scrubbing
+                    player.seekTo(currentPos)
+                }
                 player.playbackParameters = PlaybackParameters(restoredSpeed)
                 player.playWhenReady = restoredPlayWhenReady
             }
-            val currentPos = (pendingSeekTargetMs ?: player.currentPosition).coerceAtLeast(0L)
             _uiState.update {
                 it.copy(
                     playbackSpeed = restoredSpeed,
@@ -1081,6 +1099,11 @@ class PlaybackController(
                     itemDurationMs = currentState.currentItem?.durationMs ?: 0L
                 )
 
+                if (activeHoldMode == HoldGestureMode.REWIND_2X) {
+                    delay(PROGRESS_TICK_MS)
+                    continue
+                }
+
                 val pending = pendingSeekTargetMs
                 val pos = if (pending != null) {
                     val settled = abs(rawPos - pending) <= 1_500L && p.playbackState != Player.STATE_BUFFERING
@@ -1268,8 +1291,8 @@ class PlaybackController(
         private const val PERSIST_TICKS_INTERVAL = 40 // 40 * 250ms = 10 seconds
         internal const val HOLD_SPEED_MULTIPLIER = 2.0f
         private const val HOLD_FORWARD_MONITOR_MS = 80L
-        private const val HOLD_REWIND_INITIAL_DELAY_MS = 60L
-        private const val HOLD_REWIND_TICK_MS = 110L
+        private const val HOLD_REWIND_INITIAL_DELAY_MS = 30L
+        private const val HOLD_REWIND_TICK_MS = 140L
         private const val HOLD_END_STOP_MARGIN_MS = 400L
 
         internal fun computeContinuousRewindPositionMs(

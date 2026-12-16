@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.os.Build
-import android.os.SystemClock
 import android.util.Rational
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -37,7 +36,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -138,9 +136,13 @@ import com.example.ui.components.rememberVideoThumbnailAccentColor
 import com.example.util.FormatUtils
 import com.example.util.SeekBarMath
 import com.example.util.findActivity
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
 
@@ -420,197 +422,242 @@ fun VideoPlayerScreen(
             }
         )
 
-        // Gesture Interceptor Layer (Long-Press 2x Rewind/Forward, Tap, Double-Tap, Brightness, Volume, Seek, Pinch Zoom)
+        // Unified Gesture Interceptor Layer (Long-Press 2x Rewind/Forward, Tap, Double-Tap, Brightness, Volume, Seek, Pinch Zoom)
         if (!isInPipMode) {
-            var wasHoldActiveForTap by remember { mutableStateOf(false) }
             val currentIsLocked by rememberUpdatedState(isLocked)
-            val currentContainerSize by rememberUpdatedState(containerSize)
             val currentController by rememberUpdatedState(controller)
+            val currentControlsVisible by rememberUpdatedState(controlsVisible)
+            val currentShowUnlockPill by rememberUpdatedState(showUnlockPill)
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .testTag("video_gesture_surface")
                     .pointerInput(isLocked) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = true)
-                            if (currentIsLocked) return@awaitEachGesture
+                        coroutineScope {
+                            var pendingSingleTapJob: Job? = null
+                            var lastTapUpUptimeMs = 0L
+                            var lastTapPosition = Offset.Zero
 
-                            val startX = down.position.x
-                            val startY = down.position.y
-                            var mode = ActiveGestureMode.NONE
-                            val startBrightness = brightnessLevel
-                            val startVol = (audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC)?.toFloat() ?: 7f) / maxVolume
-                            val snapshot = currentController.uiState.value
-                            val startPosMs = snapshot.positionMs
-                            val durMs = SeekBarMath.resolveEffectiveDurationMs(
-                                playerDurationMs = 0L,
-                                stateDurationMs = snapshot.durationMs,
-                                itemDurationMs = snapshot.currentItem?.durationMs ?: 0L
-                            )
-                            val holdTimeoutMs = viewConfiguration.longPressTimeoutMillis.coerceAtLeast(350L)
-                            val downWaitStartMs = SystemClock.uptimeMillis()
-                            val swipeSlopPx = viewConfiguration.touchSlop.coerceAtLeast(28f)
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = true)
+                                val gestureWidth = size.width.coerceAtLeast(1).toFloat()
+                                val gestureHeight = size.height.coerceAtLeast(1).toFloat()
+                                val halfW = gestureWidth / 2f
+                                val startX = down.position.x
+                                val startY = down.position.y
 
-                            try {
-                                while (true) {
-                                    val event = if (mode == ActiveGestureMode.NONE) {
-                                        val elapsedWaitMs = (SystemClock.uptimeMillis() - downWaitStartMs).coerceAtLeast(0L)
-                                        val remainingMs = (holdTimeoutMs - elapsedWaitMs).coerceAtLeast(1L)
-                                        val timedEvent = withTimeoutOrNull(remainingMs) {
-                                            awaitPointerEvent()
+                                if (currentIsLocked) {
+                                    var dragged = false
+                                    val slopPx = viewConfiguration.touchSlop.coerceAtLeast(24f)
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val active = event.changes.filter { it.pressed }
+                                        if (active.isEmpty()) {
+                                            val liftedCleanly = event.changes.any {
+                                                it.changedToUpIgnoreConsumed() && !it.isConsumed
+                                            }
+                                            if (liftedCleanly && !dragged) {
+                                                showUnlockPill = !currentShowUnlockPill
+                                            }
+                                            break
                                         }
-                                        if (timedEvent == null) {
-                                            if (!currentIsLocked) {
-                                                val halfW = currentContainerSize.width / 2f
-                                                val nextHold = if (startX < halfW) {
-                                                    ActiveGestureMode.LONG_PRESS_REWIND
-                                                } else {
-                                                    ActiveGestureMode.LONG_PRESS_FORWARD
-                                                }
-                                                mode = nextHold
-                                                activeGesture = nextHold
-                                                wasHoldActiveForTap = true
-                                                currentController.startTemporaryHoldGesture(
-                                                    if (nextHold == ActiveGestureMode.LONG_PRESS_REWIND) {
-                                                        HoldGestureMode.REWIND_2X
-                                                    } else {
-                                                        HoldGestureMode.FORWARD_2X
-                                                    }
-                                                )
+                                        val first = active.first()
+                                        if (abs(first.position.x - startX) > slopPx || abs(first.position.y - startY) > slopPx) {
+                                            dragged = true
+                                        }
+                                    }
+                                    return@awaitEachGesture
+                                }
+
+                                var mode = ActiveGestureMode.NONE
+                                val startBrightness = brightnessLevel
+                                val startVol = (audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC)?.toFloat() ?: 7f) / maxVolume
+                                val snapshot = currentController.uiState.value
+                                val startPosMs = snapshot.positionMs
+                                val durMs = SeekBarMath.resolveEffectiveDurationMs(
+                                    playerDurationMs = 0L,
+                                    stateDurationMs = snapshot.durationMs,
+                                    itemDurationMs = snapshot.currentItem?.durationMs ?: 0L
+                                )
+                                val holdTimeoutMs = viewConfiguration.longPressTimeoutMillis.coerceIn(360L, 450L)
+                                val swipeSlopPx = viewConfiguration.touchSlop.coerceAtLeast(36f)
+                                val doubleTapSlopPx = (viewConfiguration.touchSlop * 4f).coerceAtLeast(96f)
+                                val doubleTapTimeoutMs = viewConfiguration.doubleTapTimeoutMillis
+
+                                // Cancel any pending single-tap immediately if second tap starts in double-tap window
+                                if (lastTapUpUptimeMs > 0L && (down.uptimeMillis - lastTapUpUptimeMs) <= doubleTapTimeoutMs) {
+                                    pendingSingleTapJob?.cancel()
+                                    pendingSingleTapJob = null
+                                }
+
+                                val holdTimerJob = launch {
+                                    delay(holdTimeoutMs)
+                                    if (isActive && mode == ActiveGestureMode.NONE && !currentIsLocked) {
+                                        pendingSingleTapJob?.cancel()
+                                        pendingSingleTapJob = null
+                                        lastTapUpUptimeMs = 0L
+
+                                        val nextHold = if (startX < halfW) {
+                                            ActiveGestureMode.LONG_PRESS_REWIND
+                                        } else {
+                                            ActiveGestureMode.LONG_PRESS_FORWARD
+                                        }
+                                        mode = nextHold
+                                        activeGesture = nextHold
+                                        currentController.startTemporaryHoldGesture(
+                                            if (nextHold == ActiveGestureMode.LONG_PRESS_REWIND) {
+                                                HoldGestureMode.REWIND_2X
+                                            } else {
+                                                HoldGestureMode.FORWARD_2X
+                                            }
+                                        )
+                                    }
+                                }
+
+                                var liftedCleanly = false
+                                var liftUptimeMs = down.uptimeMillis
+                                var pinchOccurred = false
+
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val activePointers = event.changes.filter { it.pressed }
+                                        if (activePointers.isEmpty()) {
+                                            val upChange = event.changes.firstOrNull { it.changedToUpIgnoreConsumed() }
+                                            liftedCleanly = upChange != null && !upChange.isConsumed
+                                            if (upChange != null) {
+                                                liftUptimeMs = upChange.uptimeMillis
+                                            }
+                                            if (mode != ActiveGestureMode.NONE) {
+                                                event.changes.forEach { it.consume() }
+                                            }
+                                            break
+                                        }
+
+                                        // Pinch to zoom when 2+ fingers down
+                                        if (activePointers.size >= 2) {
+                                            pinchOccurred = true
+                                            holdTimerJob.cancel()
+                                            if (mode == ActiveGestureMode.LONG_PRESS_REWIND || mode == ActiveGestureMode.LONG_PRESS_FORWARD) {
+                                                currentController.stopTemporaryHoldGesture()
+                                            }
+                                            val zoomChange = event.calculateZoom()
+                                            if (abs(zoomChange - 1f) > 0.01f || mode == ActiveGestureMode.ZOOM) {
+                                                mode = ActiveGestureMode.ZOOM
+                                                activeGesture = ActiveGestureMode.ZOOM
+                                                zoomScale = (zoomScale * zoomChange).coerceIn(1f, 4f)
+                                                event.changes.forEach { it.consume() }
                                             }
                                             continue
                                         }
-                                        timedEvent
-                                    } else {
-                                        awaitPointerEvent()
-                                    }
 
-                                    val activePointers = event.changes.filter { it.pressed }
-                                    if (activePointers.isEmpty()) {
-                                        if (mode != ActiveGestureMode.NONE) {
-                                            event.changes.forEach { it.consume() }
-                                        }
-                                        break
-                                    }
+                                        val change = activePointers.first()
+                                        val dx = change.position.x - startX
+                                        val dy = change.position.y - startY
 
-                                    // Pinch to zoom when 2+ fingers down
-                                    if (activePointers.size >= 2) {
                                         if (mode == ActiveGestureMode.LONG_PRESS_REWIND || mode == ActiveGestureMode.LONG_PRESS_FORWARD) {
-                                            currentController.stopTemporaryHoldGesture()
+                                            // Keep consuming touch updates while held so slight finger drift
+                                            // never hijacks the active hold gesture.
+                                            change.consume()
+                                            continue
                                         }
-                                        val zoomChange = event.calculateZoom()
-                                        if (abs(zoomChange - 1f) > 0.01f || mode == ActiveGestureMode.ZOOM) {
-                                            mode = ActiveGestureMode.ZOOM
-                                            activeGesture = ActiveGestureMode.ZOOM
-                                            zoomScale = (zoomScale * zoomChange).coerceIn(1f, 4f)
-                                            event.changes.forEach { it.consume() }
+
+                                        if (mode == ActiveGestureMode.NONE) {
+                                            if (abs(dx) > swipeSlopPx || abs(dy) > swipeSlopPx) {
+                                                holdTimerJob.cancel()
+                                                pendingSingleTapJob?.cancel()
+                                                pendingSingleTapJob = null
+                                                lastTapUpUptimeMs = 0L
+                                                mode = if (abs(dx) > abs(dy)) {
+                                                    ActiveGestureMode.SEEK
+                                                } else if (startX < halfW) {
+                                                    ActiveGestureMode.BRIGHTNESS
+                                                } else {
+                                                    ActiveGestureMode.VOLUME
+                                                }
+                                                activeGesture = mode
+                                            }
                                         }
-                                        continue
+
+                                        when (mode) {
+                                            ActiveGestureMode.BRIGHTNESS -> {
+                                                val nextB = (startBrightness - (dy / (gestureHeight * 0.65f))).coerceIn(0.02f, 1f)
+                                                brightnessLevel = nextB
+                                                activity?.window?.let { w ->
+                                                    val lp = w.attributes
+                                                    lp.screenBrightness = nextB
+                                                    w.attributes = lp
+                                                }
+                                                change.consume()
+                                            }
+
+                                            ActiveGestureMode.VOLUME -> {
+                                                val nextV = (startVol - (dy / (gestureHeight * 0.65f))).coerceIn(0f, 1f)
+                                                volumeFraction = nextV
+                                                val targetInt = (nextV * maxVolume).toInt().coerceIn(0, maxVolume)
+                                                runCatching {
+                                                    audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, targetInt, 0)
+                                                }
+                                                change.consume()
+                                            }
+
+                                            ActiveGestureMode.SEEK -> {
+                                                val delta = ((dx / gestureWidth) * 90_000L).toLong()
+                                                seekDeltaMs = delta
+                                                seekPreviewPositionMs = if (durMs > 0L) {
+                                                    SeekBarMath.clampSeekTargetMs(startPosMs + delta, durMs)
+                                                } else {
+                                                    (startPosMs + delta).coerceAtLeast(0L)
+                                                }
+                                                change.consume()
+                                            }
+
+                                            else -> Unit
+                                        }
                                     }
-
-                                    val change = activePointers.first()
-                                    val dx = change.position.x - startX
-                                    val dy = change.position.y - startY
-
+                                } finally {
+                                    holdTimerJob.cancel()
                                     if (mode == ActiveGestureMode.LONG_PRESS_REWIND || mode == ActiveGestureMode.LONG_PRESS_FORWARD) {
-                                        // Consume pointer movement while long-press is held so tiny finger jitter
-                                        // does not hijack the hold gesture into brightness/volume/seek.
-                                        change.consume()
-                                        continue
+                                        currentController.stopTemporaryHoldGesture()
                                     }
-
-                                    if (mode == ActiveGestureMode.NONE) {
-                                        if (abs(dx) > swipeSlopPx || abs(dy) > swipeSlopPx) {
-                                            mode = if (abs(dx) > abs(dy)) {
-                                                ActiveGestureMode.SEEK
-                                            } else if (startX < currentContainerSize.width / 2f) {
-                                                ActiveGestureMode.BRIGHTNESS
-                                            } else {
-                                                ActiveGestureMode.VOLUME
-                                            }
-                                            activeGesture = mode
-                                        }
+                                    if (mode == ActiveGestureMode.SEEK) {
+                                        currentController.seekTo(seekPreviewPositionMs)
                                     }
+                                    activeGesture = ActiveGestureMode.NONE
+                                }
 
-                                    when (mode) {
-                                        ActiveGestureMode.BRIGHTNESS -> {
-                                            val h = currentContainerSize.height.coerceAtLeast(1).toFloat()
-                                            val nextB = (startBrightness - (dy / (h * 0.65f))).coerceIn(0.02f, 1f)
-                                            brightnessLevel = nextB
-                                            activity?.window?.let { w ->
-                                                val lp = w.attributes
-                                                lp.screenBrightness = nextB
-                                                w.attributes = lp
-                                            }
-                                            change.consume()
+                                // Tap / Double-Tap (only when no hold, swipe, or pinch activated)
+                                if (mode == ActiveGestureMode.NONE && !pinchOccurred && liftedCleanly && !currentIsLocked) {
+                                    val withinDoubleTapTime = lastTapUpUptimeMs > 0L &&
+                                        (down.uptimeMillis - lastTapUpUptimeMs) in 0L..doubleTapTimeoutMs
+                                    val withinDoubleTapDistance = (down.position - lastTapPosition).getDistance() <= doubleTapSlopPx
+                                    if (withinDoubleTapTime && withinDoubleTapDistance) {
+                                        pendingSingleTapJob?.cancel()
+                                        pendingSingleTapJob = null
+                                        lastTapUpUptimeMs = 0L
+                                        if (startX < halfW) {
+                                            currentController.seekBy(-10_000L)
+                                            skipFeedbackText = "-10s"
+                                        } else {
+                                            currentController.seekBy(10_000L)
+                                            skipFeedbackText = "+10s"
                                         }
-
-                                        ActiveGestureMode.VOLUME -> {
-                                            val h = currentContainerSize.height.coerceAtLeast(1).toFloat()
-                                            val nextV = (startVol - (dy / (h * 0.65f))).coerceIn(0f, 1f)
-                                            volumeFraction = nextV
-                                            val targetInt = (nextV * maxVolume).toInt().coerceIn(0, maxVolume)
-                                            runCatching {
-                                                audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, targetInt, 0)
+                                    } else {
+                                        lastTapUpUptimeMs = liftUptimeMs
+                                        lastTapPosition = down.position
+                                        pendingSingleTapJob?.cancel()
+                                        pendingSingleTapJob = launch {
+                                            delay(doubleTapTimeoutMs)
+                                            lastTapUpUptimeMs = 0L
+                                            if (!currentIsLocked) {
+                                                controlsVisible = !currentControlsVisible
                                             }
-                                            change.consume()
                                         }
-
-                                        ActiveGestureMode.SEEK -> {
-                                            val w = currentContainerSize.width.coerceAtLeast(1).toFloat()
-                                            val delta = ((dx / w) * 90_000L).toLong()
-                                            seekDeltaMs = delta
-                                            seekPreviewPositionMs = if (durMs > 0L) {
-                                                SeekBarMath.clampSeekTargetMs(startPosMs + delta, durMs)
-                                            } else {
-                                                (startPosMs + delta).coerceAtLeast(0L)
-                                            }
-                                            change.consume()
-                                        }
-
-                                        else -> Unit
                                     }
                                 }
-                            } finally {
-                                if (mode == ActiveGestureMode.LONG_PRESS_REWIND || mode == ActiveGestureMode.LONG_PRESS_FORWARD) {
-                                    currentController.stopTemporaryHoldGesture()
-                                }
-                                if (mode == ActiveGestureMode.SEEK) {
-                                    currentController.seekTo(seekPreviewPositionMs)
-                                }
-                                activeGesture = ActiveGestureMode.NONE
                             }
                         }
-                    }
-                    .pointerInput(isLocked) {
-                        detectTapGestures(
-                            onPress = {
-                                wasHoldActiveForTap = false
-                            },
-                            onTap = {
-                                if (wasHoldActiveForTap || activeGesture != ActiveGestureMode.NONE) {
-                                    return@detectTapGestures
-                                }
-                                if (currentIsLocked) {
-                                    showUnlockPill = !showUnlockPill
-                                } else {
-                                    controlsVisible = !controlsVisible
-                                }
-                            },
-                            onDoubleTap = { offset ->
-                                if (currentIsLocked || wasHoldActiveForTap || activeGesture != ActiveGestureMode.NONE) {
-                                    return@detectTapGestures
-                                }
-                                val halfW = currentContainerSize.width / 2f
-                                if (offset.x < halfW) {
-                                    currentController.seekBy(-10_000L)
-                                    skipFeedbackText = "-10s"
-                                } else {
-                                    currentController.seekBy(10_000L)
-                                    skipFeedbackText = "+10s"
-                                }
-                            }
-                        )
                     }
             )
         }
