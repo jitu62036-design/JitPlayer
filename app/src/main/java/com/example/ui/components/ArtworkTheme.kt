@@ -8,9 +8,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import com.example.data.model.MediaItemModel
 import com.example.data.model.MediaType
+import com.example.ui.theme.CyanPrimary
 import com.example.util.ArtworkColorPalette
 import com.example.util.ArtworkPaletteExtractor
 import com.example.util.MediaThumbnailFetcher
@@ -76,7 +78,7 @@ fun rememberSynchronizedArtworkPalette(
         targetPalette = extracted
     }
 
-    val animSpec = tween<androidx.compose.ui.graphics.Color>(durationMillis = 420)
+    val animSpec = tween<Color>(durationMillis = 420)
     val bgTop by animateColorAsState(targetPalette.backgroundTop, animSpec, label = "art_bg_top")
     val bgMid by animateColorAsState(targetPalette.backgroundMid, animSpec, label = "art_bg_mid")
     val bgBottom by animateColorAsState(targetPalette.backgroundBottom, animSpec, label = "art_bg_bottom")
@@ -101,4 +103,72 @@ fun rememberSynchronizedArtworkPalette(
         secondaryContentColor = secondary,
         isArtworkDerived = targetPalette.isArtworkDerived
     )
+}
+
+/**
+ * Extracts, caches, and smoothly animates a high-contrast accent color from the currently playing
+ * video's thumbnail (never per-frame during playback). Falls back cleanly to [CyanPrimary] when a
+ * video thumbnail is unavailable.
+ */
+@Composable
+fun rememberVideoThumbnailAccentColor(
+    item: MediaItemModel?,
+    fallbackColor: Color = CyanPrimary
+): Color {
+    val context = LocalContext.current
+    val cacheKey = if (item != null) "${item.uri}|${item.albumArtUri.orEmpty()}" else ""
+
+    fun resolveCachedAccent(palette: ArtworkColorPalette?): Color {
+        return if (palette != null && palette.isArtworkDerived) {
+            ArtworkPaletteExtractor.ensureDarkScrimAccentContrast(palette.accentColor)
+        } else {
+            fallbackColor
+        }
+    }
+
+    var targetAccent by remember(cacheKey, fallbackColor) {
+        val cached = if (cacheKey.isNotEmpty()) ArtworkPaletteExtractor.getCached(cacheKey) else null
+        mutableStateOf(resolveCachedAccent(cached))
+    }
+
+    LaunchedEffect(cacheKey, fallbackColor) {
+        if (item == null) {
+            targetAccent = fallbackColor
+            return@LaunchedEffect
+        }
+
+        val cached = ArtworkPaletteExtractor.getCached(cacheKey)
+        if (cached != null) {
+            targetAccent = resolveCachedAccent(cached)
+            return@LaunchedEffect
+        }
+
+        val extracted = withContext(Dispatchers.Default) {
+            val bitmap = MediaThumbnailFetcher.loadThumbnailBitmap(
+                context = context,
+                request = MediaThumbnailRequest(
+                    uri = item.uri,
+                    mediaType = item.mediaType,
+                    albumArtUri = item.albumArtUri,
+                    widthPx = 640,
+                    heightPx = 360
+                )
+            )
+            bitmap?.let { ArtworkPaletteExtractor.extractFromBitmap(it) }
+        }
+
+        if (extracted != null) {
+            ArtworkPaletteExtractor.putCached(cacheKey, extracted)
+            targetAccent = resolveCachedAccent(extracted)
+        } else {
+            targetAccent = fallbackColor
+        }
+    }
+
+    val animatedAccent by animateColorAsState(
+        targetValue = targetAccent,
+        animationSpec = tween(durationMillis = 380),
+        label = "video_thumbnail_accent"
+    )
+    return animatedAccent
 }

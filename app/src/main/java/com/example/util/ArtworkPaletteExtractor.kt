@@ -59,6 +59,8 @@ typealias MiniPlayerPalette = ArtworkColorPalette
  */
 object ArtworkPaletteExtractor {
 
+    val VideoDefaultAccent: Color = Color(0xFF00D1FF)
+
     private val cache = LruCache<String, ArtworkColorPalette>(48)
 
     fun getCached(key: String): ArtworkColorPalette? = synchronized(cache) { cache.get(key) }
@@ -91,6 +93,38 @@ object ArtworkPaletteExtractor {
                 scaled.recycle()
             }
         }
+    }
+
+    /**
+     * Pure-JVM extraction of a high-contrast video accent color from thumbnail pixels,
+     * falling back cleanly to Cyan ([VideoDefaultAccent]) when the thumbnail is unavailable.
+     */
+    internal fun extractVideoAccentFromPixels(
+        pixels: IntArray,
+        fallbackAccent: Color = VideoDefaultAccent
+    ): Color {
+        val palette = extractFromPixels(pixels)
+        if (!palette.isArtworkDerived) return fallbackAccent
+        return ensureDarkScrimAccentContrast(palette.accentColor)
+    }
+
+    fun ensureDarkScrimAccentContrast(
+        color: Color,
+        scrimColor: Color = Color(0xFF0A0C12),
+        minContrast: Double = 4.5
+    ): Color {
+        if (contrastRatio(scrimColor, color) >= minContrast) return color
+        val argb = color.toArgb()
+        val hsl = FloatArray(3)
+        rgbToHsl((argb ushr 16) and 0xFF, (argb ushr 8) and 0xFF, argb and 0xFF, hsl)
+        var lightness = hsl[2].coerceAtLeast(0.45f)
+        val sat = hsl[1].coerceIn(0.48f, 0.94f)
+        var candidate = hslToColor(hsl[0], sat, lightness)
+        while (contrastRatio(scrimColor, candidate) < minContrast && lightness < 0.90f) {
+            lightness += 0.04f
+            candidate = hslToColor(hsl[0], sat, lightness)
+        }
+        return candidate
     }
 
     /**

@@ -27,15 +27,18 @@ import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -58,6 +61,7 @@ import com.example.data.model.DecoderMode
 import com.example.data.model.SubtitleEdgeStyle
 import com.example.data.model.SubtitleStyleConfig
 import com.example.data.model.SubtitleTrackInfo
+import com.example.ui.theme.CyanPrimary
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -100,7 +104,8 @@ fun SubtitleOverlayRenderer(
 fun DecoderSelectorSheet(
     currentMode: DecoderMode,
     onSelect: (DecoderMode) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    accentColor: Color = CyanPrimary
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -111,7 +116,7 @@ fun DecoderSelectorSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Default.Memory, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Icon(Icons.Default.Memory, contentDescription = null, tint = accentColor)
                 Text(stringResource(R.string.decoder_mode), style = MaterialTheme.typography.titleLarge)
             }
             val options = listOf(
@@ -133,11 +138,16 @@ fun DecoderSelectorSheet(
             )
             options.forEach { (mode, title, desc) ->
                 val selected = mode == currentMode
+                val itemShape = RoundedCornerShape(14.dp)
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = itemShape,
+                    color = if (selected) accentColor.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(
+                            if (selected) Modifier.border(1.dp, accentColor.copy(alpha = 0.55f), itemShape)
+                            else Modifier
+                        )
                         .testTag("decoder_option_${mode.name.lowercase()}")
                         .clickable {
                             onSelect(mode)
@@ -154,7 +164,7 @@ fun DecoderSelectorSheet(
                             Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (selected) {
-                            Icon(Icons.Default.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.Default.Check, contentDescription = "Selected", tint = accentColor)
                         }
                     }
                 }
@@ -169,7 +179,8 @@ fun DecoderSelectorSheet(
 fun SpeedSelectorSheet(
     currentSpeed: Float,
     onSelectSpeed: (Float) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    accentColor: Color = CyanPrimary
 ) {
     val presets = listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f, 4.0f)
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -181,7 +192,7 @@ fun SpeedSelectorSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Default.Speed, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Icon(Icons.Default.Speed, contentDescription = null, tint = accentColor)
                 Text(
                     "${stringResource(R.string.playback_speed)} • ${String.format(Locale.US, "%.2fx", currentSpeed)}",
                     style = MaterialTheme.typography.titleLarge
@@ -194,6 +205,11 @@ fun SpeedSelectorSheet(
                     onSelectSpeed(snapped.coerceIn(0.25f, 4.0f))
                 },
                 valueRange = 0.25f..4.0f,
+                colors = SliderDefaults.colors(
+                    thumbColor = accentColor,
+                    activeTrackColor = accentColor,
+                    inactiveTrackColor = accentColor.copy(alpha = 0.24f)
+                ),
                 modifier = Modifier.testTag("playback_speed_slider")
             )
             FlowRow(
@@ -204,7 +220,11 @@ fun SpeedSelectorSheet(
                     FilterChip(
                         selected = kotlin.math.abs(currentSpeed - preset) < 0.03f,
                         onClick = { onSelectSpeed(preset) },
-                        label = { Text("${preset}x") }
+                        label = { Text("${preset}x") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = accentColor.copy(alpha = 0.20f),
+                            selectedLabelColor = accentColor
+                        )
                     )
                 }
             }
@@ -218,7 +238,8 @@ fun SpeedSelectorSheet(
 fun AudioTracksSheet(
     tracks: List<AudioTrackInfo>,
     onSelectTrack: (Int, Int) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    accentColor: Color = CyanPrimary
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -229,7 +250,7 @@ fun AudioTracksSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Default.Audiotrack, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Icon(Icons.Default.Audiotrack, contentDescription = null, tint = accentColor)
                 Text(stringResource(R.string.audio_tracks), style = MaterialTheme.typography.titleLarge)
             }
             if (tracks.isEmpty()) {
@@ -241,11 +262,16 @@ fun AudioTracksSheet(
                 )
             } else {
                 tracks.forEach { track ->
+                    val itemShape = RoundedCornerShape(14.dp)
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (track.isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = itemShape,
+                        color = if (track.isSelected) accentColor.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .then(
+                                if (track.isSelected) Modifier.border(1.dp, accentColor.copy(alpha = 0.55f), itemShape)
+                                else Modifier
+                            )
                             .clickable {
                                 onSelectTrack(track.groupIndex, track.trackIndex)
                                 onDismiss()
@@ -264,7 +290,7 @@ fun AudioTracksSheet(
                                 )
                             }
                             if (track.isSelected) {
-                                Icon(Icons.Default.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary)
+                                Icon(Icons.Default.Check, contentDescription = "Selected", tint = accentColor)
                             }
                         }
                     }
@@ -284,7 +310,8 @@ fun SubtitleControlSheet(
     onSelectEmbedded: (Int?, Int?) -> Unit,
     onPickExternalSubtitle: () -> Unit,
     onUpdateStyle: (SubtitleStyleConfig) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    accentColor: Color = CyanPrimary
 ) {
     val colorOptions = listOf(
         0xFFFFFFFFL to "White",
@@ -303,12 +330,16 @@ fun SubtitleControlSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Default.ClosedCaption, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Icon(Icons.Default.ClosedCaption, contentDescription = null, tint = accentColor)
                 Text(stringResource(R.string.subtitles), style = MaterialTheme.typography.titleLarge)
             }
 
             FilledTonalButton(
                 onClick = onPickExternalSubtitle,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = accentColor.copy(alpha = 0.18f),
+                    contentColor = accentColor
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("load_external_subtitle_button")
@@ -319,10 +350,13 @@ fun SubtitleControlSheet(
             }
 
             if (externalSubtitleName != null) {
+                val extShape = RoundedCornerShape(12.dp)
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.fillMaxWidth()
+                    shape = extShape,
+                    color = accentColor.copy(alpha = 0.16f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, accentColor.copy(alpha = 0.55f), extShape)
                 ) {
                     Row(
                         modifier = Modifier.padding(12.dp),
@@ -333,32 +367,43 @@ fun SubtitleControlSheet(
                             style = MaterialTheme.typography.titleSmall,
                             modifier = Modifier.weight(1f)
                         )
-                        Icon(Icons.Default.Check, contentDescription = "Active", tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Default.Check, contentDescription = "Active", tint = accentColor)
                     }
                 }
             }
 
+            val isOffSelected = externalSubtitleName == null && tracks.none { it.isSelected }
+            val offShape = RoundedCornerShape(12.dp)
             Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = offShape,
+                color = if (isOffSelected) accentColor.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(
+                        if (isOffSelected) Modifier.border(1.dp, accentColor.copy(alpha = 0.55f), offShape)
+                        else Modifier
+                    )
                     .clickable { onSelectEmbedded(null, null) }
             ) {
                 Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.subtitle_off), modifier = Modifier.weight(1f))
-                    if (externalSubtitleName == null && tracks.none { it.isSelected }) {
-                        Icon(Icons.Default.Check, contentDescription = "Off", tint = MaterialTheme.colorScheme.primary)
+                    if (isOffSelected) {
+                        Icon(Icons.Default.Check, contentDescription = "Off", tint = accentColor)
                     }
                 }
             }
 
             tracks.forEach { sub ->
+                val subShape = RoundedCornerShape(12.dp)
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (sub.isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = subShape,
+                    color = if (sub.isSelected) accentColor.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(
+                            if (sub.isSelected) Modifier.border(1.dp, accentColor.copy(alpha = 0.55f), subShape)
+                            else Modifier
+                        )
                         .clickable { onSelectEmbedded(sub.groupIndex, sub.trackIndex) }
                 ) {
                     Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -367,7 +412,7 @@ fun SubtitleControlSheet(
                             Text(sub.language, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (sub.isSelected) {
-                            Icon(Icons.Default.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.Default.Check, contentDescription = "Selected", tint = accentColor)
                         }
                     }
                 }
@@ -403,7 +448,12 @@ fun SubtitleControlSheet(
             Slider(
                 value = styleConfig.fontSizeSp,
                 onValueChange = { onUpdateStyle(styleConfig.copy(fontSizeSp = it)) },
-                valueRange = 12f..36f
+                valueRange = 12f..36f,
+                colors = SliderDefaults.colors(
+                    thumbColor = accentColor,
+                    activeTrackColor = accentColor,
+                    inactiveTrackColor = accentColor.copy(alpha = 0.24f)
+                )
             )
 
             Text(
@@ -413,7 +463,12 @@ fun SubtitleControlSheet(
             Slider(
                 value = styleConfig.backgroundOpacity,
                 onValueChange = { onUpdateStyle(styleConfig.copy(backgroundOpacity = it)) },
-                valueRange = 0f..1f
+                valueRange = 0f..1f,
+                colors = SliderDefaults.colors(
+                    thumbColor = accentColor,
+                    activeTrackColor = accentColor,
+                    inactiveTrackColor = accentColor.copy(alpha = 0.24f)
+                )
             )
 
             // Subtitle Text Color
@@ -431,7 +486,7 @@ fun SubtitleControlSheet(
                             .background(Color(argb.toInt()))
                             .border(
                                 width = if (selected) 3.dp else 1.dp,
-                                color = if (selected) MaterialTheme.colorScheme.primary else Color.Gray,
+                                color = if (selected) accentColor else Color.Gray,
                                 shape = CircleShape
                             )
                             .clickable { onUpdateStyle(styleConfig.copy(textColorArgb = argb)) }
@@ -445,7 +500,11 @@ fun SubtitleControlSheet(
                     FilterChip(
                         selected = styleConfig.edgeStyle == edge,
                         onClick = { onUpdateStyle(styleConfig.copy(edgeStyle = edge)) },
-                        label = { Text(edge.name.replace("_", " ").lowercase().replaceFirstChar { it.uppercase() }) }
+                        label = { Text(edge.name.replace("_", " ").lowercase().replaceFirstChar { it.uppercase() }) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = accentColor.copy(alpha = 0.20f),
+                            selectedLabelColor = accentColor
+                        )
                     )
                 }
             }

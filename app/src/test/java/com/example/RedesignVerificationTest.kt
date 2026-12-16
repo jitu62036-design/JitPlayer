@@ -80,6 +80,31 @@ class RedesignVerificationTest {
     }
 
     @Test
+    fun videoThumbnailAccent_adaptsWithReadableContrastAndFallsBackToCyan() {
+        val emptyAccent = ArtworkPaletteExtractor.extractVideoAccentFromPixels(IntArray(0))
+        val transparentAccent = ArtworkPaletteExtractor.extractVideoAccentFromPixels(IntArray(16) { 0x00000000 })
+        assertEquals(Color(0xFF00D1FF), emptyAccent)
+        assertEquals(Color(0xFF00D1FF), transparentAccent)
+
+        val crimsonPixels = IntArray(64) { 0xFFE11D48.toInt() }
+        val emeraldPixels = IntArray(64) { 0xFF10B981.toInt() }
+        val darkBluePixels = IntArray(64) { 0xFF0F172A.toInt() }
+        val brightGoldPixels = IntArray(64) { 0xFFFDE047.toInt() }
+
+        val scrim = Color(0xFF0A0C12)
+        val crimsonAccent = ArtworkPaletteExtractor.extractVideoAccentFromPixels(crimsonPixels)
+        val emeraldAccent = ArtworkPaletteExtractor.extractVideoAccentFromPixels(emeraldPixels)
+        val darkBlueAccent = ArtworkPaletteExtractor.extractVideoAccentFromPixels(darkBluePixels)
+        val brightGoldAccent = ArtworkPaletteExtractor.extractVideoAccentFromPixels(brightGoldPixels)
+
+        listOf(crimsonAccent, emeraldAccent, darkBlueAccent, brightGoldAccent).forEach { accent ->
+            val contrast = ArtworkPaletteExtractor.contrastRatio(scrim, accent)
+            assertTrue("Expected video accent contrast >= 4.5 on dark scrim, got $contrast", contrast >= 4.5)
+        }
+        assertNotEquals(crimsonAccent, emeraldAccent)
+    }
+
+    @Test
     fun thumbnailDownsampling_calculatesMemorySafeSampleSize() {
         val sampleLarge = MediaThumbnailFetcher.calculateInSampleSize(4000, 3000, 320, 180)
         assertTrue("Large artwork should be downsampled (inSampleSize >= 8), got $sampleLarge", sampleLarge >= 8)
