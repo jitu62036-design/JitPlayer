@@ -25,6 +25,7 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionToken
@@ -43,7 +44,9 @@ import com.example.data.model.SubtitleTrackInfo
 import com.example.data.network.SmbDataSource
 import com.example.data.prefs.UserPreferencesRepository
 import com.example.util.CrashDiagnostics
+import com.example.util.SeekBarMath
 import com.google.common.util.concurrent.ListenableFuture
+import kotlin.math.abs
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -130,6 +133,10 @@ class PlaybackController(
     private var decoderFallbackAttemptedForUri: String? = null
     private var decoderFallbackCount: Int = 0
     private var liveWindowRecoveryCount: Int = 0
+
+    // Stabilizes displayed position immediately after seekTo() until ExoPlayer converges
+    private var pendingSeekTargetMs: Long? = null
+    private var pendingSeekDeadlineMs: Long = 0L
 
     private val okHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -242,7 +249,10 @@ class PlaybackController(
             RoutingDataSource(defaultFactory, smbFactory)
         }
 
-        val mediaSourceFactory = DefaultMediaSourceFactory(appContext)
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
+
+        val mediaSourceFactory = DefaultMediaSourceFactory(appContext, extractorsFactory)
             .setDataSourceFactory(routingDataSourceFactory)
 
         val audioAttributes = AudioAttributes.Builder()
@@ -324,6 +334,7 @@ class PlaybackController(
                     _uiState.update { it.copy(sleepAfterCurrentTrack = false) }
                 }
                 resetRecoveryCounters(nextModel.uri)
+                pendingSeekTargetMs = null
                 externalCues = emptyList()
                 embeddedCueText = ""
                 _uiState.update {
@@ -443,6 +454,7 @@ class PlaybackController(
             } else 0L
 
             resetRecoveryCounters(item.uri)
+            pendingSeekTargetMs = null
             externalCues = emptyList()
             embeddedCueText = ""
 
@@ -490,6 +502,7 @@ class PlaybackController(
     fun playQueueIndex(index: Int) {
         val player = exoPlayer ?: return
         if (index in _uiState.value.queue.indices) {
+            pendingSeekTargetMs = null
             runCatching {
                 player.seekToDefaultPosition(index)
                 player.playWhenReady = true
@@ -566,16 +579,48 @@ class PlaybackController(
 
     fun seekTo(positionMs: Long) {
         val player = exoPlayer ?: return
-        val rawDur = player.duration
-        val maxDur = if (rawDur != C.TIME_UNSET && rawDur > 0L) rawDur else Long.MAX_VALUE
-        val target = positionMs.coerceIn(0L, maxDur)
-        runCatching { player.seekTo(target) }
-        _uiState.update { it.copy(positionMs = target) }
+        val state = _uiState.value
+        val effectiveDurationMs = SeekBarMath.resolveEffectiveDurationMs(
+            playerDurationMs = player.duration,
+            stateDurationMs = state.durationMs,
+            itemDurationMs = state.currentItem?.durationMs ?: 0L
+        )
+        val target = if (effectiveDurationMs > 0L) {
+            SeekBarMath.clampSeekTargetMs(
+                targetMs = positionMs,
+                durationMs = effectiveDurationMs,
+                preventImmediateCompletion = true
+            )
+        } else {
+            positionMs.coerceAtLeast(0L)
+        }
+
+        val wasPlaying = player.playWhenReady || player.isPlaying
+        pendingSeekTargetMs = target
+        pendingSeekDeadlineMs = System.currentTimeMillis() + 1_200L
+
+        runCatching {
+            player.seekTo(target)
+            if (player.playWhenReady != wasPlaying) {
+                player.playWhenReady = wasPlaying
+            }
+        }
+        _uiState.update {
+            it.copy(
+                positionMs = target,
+                durationMs = if (effectiveDurationMs > 0L) effectiveDurationMs else it.durationMs
+            )
+        }
         updateRenderedSubtitle(target)
+        if (wasPlaying || player.playbackState == Player.STATE_BUFFERING) {
+            ensureProgressTickerRunning()
+        }
     }
 
     fun seekBy(deltaMs: Long) {
-        val current = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: _uiState.value.positionMs
+        val current = pendingSeekTargetMs
+            ?: exoPlayer?.currentPosition?.coerceAtLeast(0L)
+            ?: _uiState.value.positionMs
         seekTo(current + deltaMs)
     }
 
@@ -750,6 +795,7 @@ class PlaybackController(
         }
         externalCues = emptyList()
         embeddedCueText = ""
+        pendingSeekTargetMs = null
         resetRecoveryCounters(null)
         _uiState.update {
             PlaybackUiState(
@@ -822,13 +868,33 @@ class PlaybackController(
                 val p = exoPlayer ?: break
                 val playing = p.isPlaying
                 val buffering = p.playbackState == Player.STATE_BUFFERING
-                val pos = p.currentPosition.coerceAtLeast(0L)
+                val rawPos = p.currentPosition.coerceAtLeast(0L)
                 val rawDur = p.duration
-                val dur = if (rawDur != C.TIME_UNSET && rawDur > 0L) rawDur else 0L
+                val currentState = _uiState.value
+                val effectiveDur = SeekBarMath.resolveEffectiveDurationMs(
+                    playerDurationMs = rawDur,
+                    stateDurationMs = currentState.durationMs,
+                    itemDurationMs = currentState.currentItem?.durationMs ?: 0L
+                )
+
+                val pending = pendingSeekTargetMs
+                val pos = if (pending != null) {
+                    val settled = abs(rawPos - pending) <= 1_500L && p.playbackState != Player.STATE_BUFFERING
+                    val expired = System.currentTimeMillis() > pendingSeekDeadlineMs
+                    if (settled || expired) {
+                        pendingSeekTargetMs = null
+                        if (effectiveDur > 0L) rawPos.coerceIn(0L, effectiveDur) else rawPos
+                    } else {
+                        pending
+                    }
+                } else {
+                    if (effectiveDur > 0L) rawPos.coerceIn(0L, effectiveDur) else rawPos
+                }
+
                 val buf = p.bufferedPosition.coerceAtLeast(0L)
 
                 _uiState.update { state ->
-                    val nextDur = if (dur > 0L) dur else state.durationMs
+                    val nextDur = if (effectiveDur > 0L) effectiveDur else state.durationMs
                     if (state.positionMs == pos && state.durationMs == nextDur && state.bufferedPositionMs == buf) {
                         state
                     } else {

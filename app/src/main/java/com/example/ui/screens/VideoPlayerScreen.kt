@@ -30,7 +30,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -86,6 +85,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,9 +95,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -123,6 +125,7 @@ import com.example.data.model.SubtitleTrackInfo
 import com.example.player.PlaybackController
 import com.example.ui.components.rememberVideoThumbnailAccentColor
 import com.example.util.FormatUtils
+import com.example.util.SeekBarMath
 import com.example.util.findActivity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -167,6 +170,27 @@ fun VideoPlayerScreen(
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
+    val initialSnapshot = remember(controller) {
+        val state = controller.uiState.value
+        VideoPlayerUiSnapshot(
+            currentItem = state.currentItem,
+            isPlaying = state.isPlaying,
+            isBuffering = state.isBuffering,
+            durationMs = state.durationMs,
+            playbackSpeed = state.playbackSpeed,
+            decoderMode = state.decoderMode,
+            playerRevision = state.playerRevision,
+            aspectRatioMode = state.aspectRatioMode,
+            audioTracks = state.audioTracks,
+            subtitleTracks = state.subtitleTracks,
+            externalSubtitleName = state.externalSubtitleName,
+            activeSubtitleText = state.activeSubtitleText,
+            subtitleStyle = state.subtitleStyle,
+            videoWidth = state.videoWidth,
+            videoHeight = state.videoHeight,
+            errorMessage = state.errorMessage
+        )
+    }
     val uiState by remember(controller) {
         controller.uiState
             .map { state ->
@@ -190,7 +214,7 @@ fun VideoPlayerScreen(
                 )
             }
             .distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = VideoPlayerUiSnapshot())
+    }.collectAsStateWithLifecycle(initialValue = initialSnapshot)
 
     val videoAccentColor = rememberVideoThumbnailAccentColor(uiState.currentItem)
 
@@ -397,7 +421,7 @@ fun VideoPlayerScreen(
                     }
                     .pointerInput(isLocked, containerSize, uiState.durationMs) {
                         awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val down = awaitFirstDown(requireUnconsumed = true)
                             if (isLocked) return@awaitEachGesture
 
                             val startX = down.position.x
@@ -405,8 +429,13 @@ fun VideoPlayerScreen(
                             var mode = ActiveGestureMode.NONE
                             val startBrightness = brightnessLevel
                             val startVol = (audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC)?.toFloat() ?: 7f) / maxVolume
-                            val startPosMs = controller.uiState.value.positionMs
-                            val durMs = controller.uiState.value.durationMs.coerceAtLeast(1L)
+                            val snapshot = controller.uiState.value
+                            val startPosMs = snapshot.positionMs
+                            val durMs = SeekBarMath.resolveEffectiveDurationMs(
+                                playerDurationMs = 0L,
+                                stateDurationMs = snapshot.durationMs,
+                                itemDurationMs = snapshot.currentItem?.durationMs ?: 0L
+                            )
 
                             while (true) {
                                 val event = awaitPointerEvent()
@@ -470,7 +499,11 @@ fun VideoPlayerScreen(
                                         val w = containerSize.width.coerceAtLeast(1).toFloat()
                                         val delta = ((dx / w) * 90_000L).toLong()
                                         seekDeltaMs = delta
-                                        seekPreviewPositionMs = (startPosMs + delta).coerceIn(0L, durMs)
+                                        seekPreviewPositionMs = if (durMs > 0L) {
+                                            SeekBarMath.clampSeekTargetMs(startPosMs + delta, durMs)
+                                        } else {
+                                            (startPosMs + delta).coerceAtLeast(0L)
+                                        }
                                         change.consume()
                                     }
 
@@ -576,8 +609,13 @@ fun VideoPlayerScreen(
                             style = MaterialTheme.typography.headlineSmall,
                             color = videoAccentColor
                         )
+                        val hudDurMs = SeekBarMath.resolveEffectiveDurationMs(
+                            playerDurationMs = 0L,
+                            stateDurationMs = uiState.durationMs,
+                            itemDurationMs = uiState.currentItem?.durationMs ?: 0L
+                        )
                         Text(
-                            text = "${FormatUtils.formatDuration(seekPreviewPositionMs)} / ${FormatUtils.formatDuration(uiState.durationMs)}",
+                            text = "${FormatUtils.formatDuration(seekPreviewPositionMs)} / ${FormatUtils.formatDuration(hudDurMs)}",
                             style = MaterialTheme.typography.bodyMedium,
                             color = Color.White
                         )
@@ -902,7 +940,9 @@ fun VideoPlayerScreen(
                         ) {
                             VideoSeekSection(
                                 controller = controller,
+                                itemUri = uiState.currentItem?.uri,
                                 durationMs = uiState.durationMs,
+                                fallbackDurationMs = uiState.currentItem?.durationMs ?: 0L,
                                 accentColor = videoAccentColor,
                                 onScrubStateChanged = { isSliderScrubbing = it }
                             )
@@ -1090,39 +1130,66 @@ fun VideoPlayerScreen(
 @Composable
 private fun VideoSeekSection(
     controller: PlaybackController,
+    itemUri: String?,
     durationMs: Long,
+    fallbackDurationMs: Long,
     accentColor: Color,
     onScrubStateChanged: (Boolean) -> Unit
 ) {
+    val initialPosMs = remember(controller) { controller.uiState.value.positionMs }
     val positionMs by remember(controller) {
         controller.uiState
             .map { it.positionMs }
             .distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = 0L)
+    }.collectAsStateWithLifecycle(initialValue = initialPosMs)
 
     var isSeeking by remember { mutableStateOf(false) }
     var scrubPositionMs by remember { mutableLongStateOf(0L) }
 
-    val safeDurationMs = durationMs.coerceAtLeast(1L)
-    val displayedPosMs = (if (isSeeking) scrubPositionMs else positionMs).coerceIn(0L, safeDurationMs)
-    val progressFraction = (displayedPosMs.toFloat() / safeDurationMs.toFloat()).coerceIn(0f, 1f)
+    LaunchedEffect(itemUri) {
+        isSeeking = false
+        scrubPositionMs = 0L
+        onScrubStateChanged(false)
+    }
+
+    val effectiveDurationMs = SeekBarMath.resolveEffectiveDurationMs(
+        playerDurationMs = 0L,
+        stateDurationMs = durationMs,
+        itemDurationMs = fallbackDurationMs
+    )
+    val displayedPosMs = if (isSeeking) {
+        scrubPositionMs
+    } else {
+        positionMs.coerceIn(0L, if (effectiveDurationMs > 0L) effectiveDurationMs else Long.MAX_VALUE)
+    }
+    val progressFraction = SeekBarMath.positionToFraction(displayedPosMs, effectiveDurationMs)
 
     Column(modifier = Modifier.fillMaxWidth()) {
         VideoMinimalSeekBar(
             progress = progressFraction,
+            enabled = effectiveDurationMs > 0L,
             activeColor = accentColor,
             inactiveColor = Color.White.copy(alpha = 0.28f),
             thumbColor = accentColor,
             onSeekFractionChange = { frac ->
-                if (!isSeeking) {
-                    isSeeking = true
-                    onScrubStateChanged(true)
+                if (effectiveDurationMs > 0L) {
+                    if (!isSeeking) {
+                        isSeeking = true
+                        onScrubStateChanged(true)
+                    }
+                    scrubPositionMs = SeekBarMath.fractionToPositionMs(frac, effectiveDurationMs)
                 }
-                scrubPositionMs = (frac * safeDurationMs).toLong().coerceIn(0L, safeDurationMs)
             },
             onSeekCommit = { frac ->
-                val target = (frac * safeDurationMs).toLong().coerceIn(0L, safeDurationMs)
-                controller.seekTo(target)
+                if (effectiveDurationMs > 0L) {
+                    val target = SeekBarMath.fractionToPositionMs(frac, effectiveDurationMs)
+                    scrubPositionMs = target
+                    controller.seekTo(target)
+                }
+                isSeeking = false
+                onScrubStateChanged(false)
+            },
+            onSeekCancel = {
                 isSeeking = false
                 onScrubStateChanged(false)
             },
@@ -1142,7 +1209,7 @@ private fun VideoSeekSection(
                 style = MaterialTheme.typography.labelMedium
             )
             Text(
-                text = FormatUtils.formatDuration(durationMs),
+                text = FormatUtils.formatDuration(effectiveDurationMs),
                 color = Color.White.copy(alpha = 0.80f),
                 style = MaterialTheme.typography.labelMedium
             )
@@ -1157,14 +1224,21 @@ private fun VideoSeekSection(
 @Composable
 private fun VideoMinimalSeekBar(
     progress: Float,
+    enabled: Boolean,
     activeColor: Color,
     inactiveColor: Color,
     thumbColor: Color,
     onSeekFractionChange: (Float) -> Unit,
     onSeekCommit: (Float) -> Unit,
+    onSeekCancel: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var widthPx by remember { mutableFloatStateOf(1f) }
+    val thumbRadiusPx = with(LocalDensity.current) { 6.dp.toPx() }
+    val currentEnabled by rememberUpdatedState(enabled)
+    val currentOnSeekChange by rememberUpdatedState(onSeekFractionChange)
+    val currentOnSeekCommit by rememberUpdatedState(onSeekCommit)
+    val currentOnSeekCancel by rememberUpdatedState(onSeekCancel)
+
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(progress) }
 
@@ -1178,34 +1252,62 @@ private fun VideoMinimalSeekBar(
     Box(
         modifier = modifier
             .height(40.dp)
-            .onSizeChanged { size -> widthPx = size.width.toFloat().coerceAtLeast(1f) }
             .pointerInput(Unit) {
-                detectTapGestures { offset ->
-                    val frac = (offset.x / widthPx).coerceIn(0f, 1f)
-                    onSeekCommit(frac)
-                }
-            }
-            .pointerInput(Unit) {
-                detectHorizontalDragGestures(
-                    onDragStart = { offset ->
-                        isDragging = true
-                        dragFraction = (offset.x / widthPx).coerceIn(0f, 1f)
-                        onSeekFractionChange(dragFraction)
-                    },
-                    onHorizontalDrag = { change, _ ->
-                        change.consume()
-                        dragFraction = (change.position.x / widthPx).coerceIn(0f, 1f)
-                        onSeekFractionChange(dragFraction)
-                    },
-                    onDragEnd = {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (!currentEnabled) return@awaitEachGesture
+                    val trackWidth = size.width.toFloat()
+                    if (trackWidth <= 1f) return@awaitEachGesture
+
+                    isDragging = true
+                    var currentFraction = SeekBarMath.touchXToFraction(
+                        xPx = down.position.x,
+                        widthPx = trackWidth,
+                        thumbRadiusPx = thumbRadiusPx
+                    )
+                    dragFraction = currentFraction
+                    currentOnSeekChange(currentFraction)
+                    down.consume()
+
+                    var committed = false
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val pointer = event.changes.firstOrNull { it.id == down.id }
+                                ?: event.changes.firstOrNull()
+                            if (pointer == null || !pointer.pressed) {
+                                if (pointer != null && pointer.changedToUpIgnoreConsumed()) {
+                                    currentFraction = SeekBarMath.touchXToFraction(
+                                        xPx = pointer.position.x,
+                                        widthPx = trackWidth,
+                                        thumbRadiusPx = thumbRadiusPx
+                                    )
+                                    dragFraction = currentFraction
+                                    pointer.consume()
+                                    committed = true
+                                }
+                                break
+                            }
+                            if (pointer.position != pointer.previousPosition) {
+                                currentFraction = SeekBarMath.touchXToFraction(
+                                    xPx = pointer.position.x,
+                                    widthPx = trackWidth,
+                                    thumbRadiusPx = thumbRadiusPx
+                                )
+                                dragFraction = currentFraction
+                                currentOnSeekChange(currentFraction)
+                            }
+                            pointer.consume()
+                        }
+                    } finally {
                         isDragging = false
-                        onSeekCommit(dragFraction)
-                    },
-                    onDragCancel = {
-                        isDragging = false
-                        onSeekCommit(dragFraction)
+                        if (committed) {
+                            currentOnSeekCommit(currentFraction)
+                        } else {
+                            currentOnSeekCancel()
+                        }
                     }
-                )
+                }
             },
         contentAlignment = Alignment.Center
     ) {

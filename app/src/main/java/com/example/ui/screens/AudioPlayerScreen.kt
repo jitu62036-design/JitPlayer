@@ -8,10 +8,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,12 +53,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -88,6 +92,7 @@ import com.example.ui.components.CreatePlaylistDialog
 import com.example.ui.components.MediaThumbnail
 import com.example.util.ArtworkColorPalette
 import com.example.util.FormatUtils
+import com.example.util.SeekBarMath
 import com.example.util.findActivity
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -120,6 +125,21 @@ fun AudioPlayerScreen(
     onSwitchToVideo: () -> Unit,
     onCollapse: () -> Unit
 ) {
+    val initialSnapshot = remember(controller) {
+        val state = controller.uiState.value
+        AudioPlayerUiSnapshot(
+            currentItem = state.currentItem,
+            queue = state.queue,
+            currentQueueIndex = state.currentQueueIndex,
+            isPlaying = state.isPlaying,
+            durationMs = state.durationMs,
+            playbackSpeed = state.playbackSpeed,
+            shuffleEnabled = state.shuffleEnabled,
+            repeatMode = state.repeatMode,
+            sleepTimerRemainingSec = state.sleepTimerRemainingSec,
+            sleepAfterCurrentTrack = state.sleepAfterCurrentTrack
+        )
+    }
     val uiState by remember(controller) {
         controller.uiState
             .map { state ->
@@ -137,7 +157,7 @@ fun AudioPlayerScreen(
                 )
             }
             .distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = AudioPlayerUiSnapshot())
+    }.collectAsStateWithLifecycle(initialValue = initialSnapshot)
     val eqState by controller.audioEffects.state.collectAsStateWithLifecycle()
 
     var showMoreMenuSheet by remember { mutableStateOf(false) }
@@ -398,7 +418,9 @@ fun AudioPlayerScreen(
             // Thin Minimal Seek Bar + timestamps isolated to prevent full-screen tick recompositions
             AudioSeekSection(
                 controller = controller,
+                itemUri = item?.uri,
                 durationMs = uiState.durationMs,
+                fallbackDurationMs = item?.durationMs ?: 0L,
                 palette = palette
             )
 
@@ -635,35 +657,59 @@ private fun StatusMicroPill(
 @Composable
 private fun AudioSeekSection(
     controller: PlaybackController,
+    itemUri: String?,
     durationMs: Long,
+    fallbackDurationMs: Long,
     palette: ArtworkColorPalette
 ) {
     val positionMs by remember(controller) {
         controller.uiState
             .map { it.positionMs }
             .distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = 0L)
+    }.collectAsStateWithLifecycle(initialValue = controller.uiState.value.positionMs)
 
     var isSeeking by remember { mutableStateOf(false) }
     var scrubPositionMs by remember { mutableLongStateOf(0L) }
 
-    val safeDurationMs = durationMs.coerceAtLeast(1L)
-    val displayedPosMs = (if (isSeeking) scrubPositionMs else positionMs).coerceIn(0L, safeDurationMs)
-    val progressFraction = (displayedPosMs.toFloat() / safeDurationMs.toFloat()).coerceIn(0f, 1f)
+    LaunchedEffect(itemUri) {
+        isSeeking = false
+        scrubPositionMs = 0L
+    }
+
+    val effectiveDurationMs = SeekBarMath.resolveEffectiveDurationMs(
+        playerDurationMs = 0L,
+        stateDurationMs = durationMs,
+        itemDurationMs = fallbackDurationMs
+    )
+    val displayedPosMs = if (effectiveDurationMs > 0L) {
+        (if (isSeeking) scrubPositionMs else positionMs).coerceIn(0L, effectiveDurationMs)
+    } else {
+        positionMs.coerceAtLeast(0L)
+    }
+    val progressFraction = SeekBarMath.positionToFraction(displayedPosMs, effectiveDurationMs)
 
     Column(modifier = Modifier.fillMaxWidth()) {
         MinimalArtworkSeekBar(
             progress = progressFraction,
+            enabled = effectiveDurationMs > 0L,
             activeColor = palette.accentColor,
             inactiveColor = palette.contentColor.copy(alpha = 0.22f),
             thumbColor = palette.contentColor,
             onSeekFractionChange = { frac ->
-                isSeeking = true
-                scrubPositionMs = (frac * safeDurationMs).toLong().coerceIn(0L, safeDurationMs)
+                if (effectiveDurationMs > 0L) {
+                    isSeeking = true
+                    scrubPositionMs = SeekBarMath.fractionToPositionMs(frac, effectiveDurationMs)
+                }
             },
             onSeekCommit = { frac ->
-                val target = (frac * safeDurationMs).toLong().coerceIn(0L, safeDurationMs)
-                controller.seekTo(target)
+                if (effectiveDurationMs > 0L) {
+                    val target = SeekBarMath.fractionToPositionMs(frac, effectiveDurationMs)
+                    scrubPositionMs = target
+                    controller.seekTo(target)
+                }
+                isSeeking = false
+            },
+            onSeekCancel = {
                 isSeeking = false
             },
             modifier = Modifier
@@ -681,7 +727,7 @@ private fun AudioSeekSection(
                 color = palette.secondaryContentColor
             )
             Text(
-                text = FormatUtils.formatDuration(durationMs),
+                text = FormatUtils.formatDuration(effectiveDurationMs),
                 style = MaterialTheme.typography.labelMedium,
                 color = palette.secondaryContentColor
             )
@@ -696,14 +742,21 @@ private fun AudioSeekSection(
 @Composable
 private fun MinimalArtworkSeekBar(
     progress: Float,
+    enabled: Boolean,
     activeColor: Color,
     inactiveColor: Color,
     thumbColor: Color,
     onSeekFractionChange: (Float) -> Unit,
     onSeekCommit: (Float) -> Unit,
+    onSeekCancel: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var widthPx by remember { mutableFloatStateOf(1f) }
+    val thumbRadiusPx = with(LocalDensity.current) { 6.dp.toPx() }
+    val currentEnabled by rememberUpdatedState(enabled)
+    val currentOnSeekChange by rememberUpdatedState(onSeekFractionChange)
+    val currentOnSeekCommit by rememberUpdatedState(onSeekCommit)
+    val currentOnSeekCancel by rememberUpdatedState(onSeekCancel)
+
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(progress) }
 
@@ -717,34 +770,62 @@ private fun MinimalArtworkSeekBar(
     Box(
         modifier = modifier
             .height(36.dp)
-            .onSizeChanged { size -> widthPx = size.width.toFloat().coerceAtLeast(1f) }
             .pointerInput(Unit) {
-                detectTapGestures { offset ->
-                    val frac = (offset.x / widthPx).coerceIn(0f, 1f)
-                    onSeekCommit(frac)
-                }
-            }
-            .pointerInput(Unit) {
-                detectHorizontalDragGestures(
-                    onDragStart = { offset ->
-                        isDragging = true
-                        dragFraction = (offset.x / widthPx).coerceIn(0f, 1f)
-                        onSeekFractionChange(dragFraction)
-                    },
-                    onHorizontalDrag = { change, _ ->
-                        change.consume()
-                        dragFraction = (change.position.x / widthPx).coerceIn(0f, 1f)
-                        onSeekFractionChange(dragFraction)
-                    },
-                    onDragEnd = {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (!currentEnabled) return@awaitEachGesture
+                    val trackWidth = size.width.toFloat()
+                    if (trackWidth <= 1f) return@awaitEachGesture
+
+                    isDragging = true
+                    var currentFraction = SeekBarMath.touchXToFraction(
+                        xPx = down.position.x,
+                        widthPx = trackWidth,
+                        thumbRadiusPx = thumbRadiusPx
+                    )
+                    dragFraction = currentFraction
+                    currentOnSeekChange(currentFraction)
+                    down.consume()
+
+                    var committed = false
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val pointer = event.changes.firstOrNull { it.id == down.id }
+                                ?: event.changes.firstOrNull()
+                            if (pointer == null || !pointer.pressed) {
+                                if (pointer != null && pointer.changedToUpIgnoreConsumed()) {
+                                    currentFraction = SeekBarMath.touchXToFraction(
+                                        xPx = pointer.position.x,
+                                        widthPx = trackWidth,
+                                        thumbRadiusPx = thumbRadiusPx
+                                    )
+                                    dragFraction = currentFraction
+                                    pointer.consume()
+                                    committed = true
+                                }
+                                break
+                            }
+                            if (pointer.position != pointer.previousPosition) {
+                                currentFraction = SeekBarMath.touchXToFraction(
+                                    xPx = pointer.position.x,
+                                    widthPx = trackWidth,
+                                    thumbRadiusPx = thumbRadiusPx
+                                )
+                                dragFraction = currentFraction
+                                currentOnSeekChange(currentFraction)
+                            }
+                            pointer.consume()
+                        }
+                    } finally {
                         isDragging = false
-                        onSeekCommit(dragFraction)
-                    },
-                    onDragCancel = {
-                        isDragging = false
-                        onSeekCommit(dragFraction)
+                        if (committed) {
+                            currentOnSeekCommit(currentFraction)
+                        } else {
+                            currentOnSeekCancel()
+                        }
                     }
-                )
+                }
             },
         contentAlignment = Alignment.Center
     ) {

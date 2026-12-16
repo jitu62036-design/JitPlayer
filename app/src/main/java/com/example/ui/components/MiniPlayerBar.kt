@@ -46,6 +46,7 @@ import com.example.data.model.MediaItemModel
 import com.example.data.model.RepeatModeState
 import com.example.player.PlaybackController
 import com.example.util.ArtworkColorPalette
+import com.example.util.SeekBarMath
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
@@ -239,15 +240,28 @@ private fun MiniPlayerProgressBar(
     accentColor: Color,
     trackColor: Color
 ) {
+    val initialProgress = remember(controller) {
+        val state = controller.uiState.value
+        val dur = SeekBarMath.resolveEffectiveDurationMs(
+            playerDurationMs = 0L,
+            stateDurationMs = state.durationMs,
+            itemDurationMs = state.currentItem?.durationMs ?: 0L
+        )
+        SeekBarMath.positionToFraction(state.positionMs, dur)
+    }
+
     val progress by remember(controller) {
         controller.uiState
             .map { state ->
-                if (state.durationMs > 0L) {
-                    (state.positionMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
-                } else 0f
+                val dur = SeekBarMath.resolveEffectiveDurationMs(
+                    playerDurationMs = 0L,
+                    stateDurationMs = state.durationMs,
+                    itemDurationMs = state.currentItem?.durationMs ?: 0L
+                )
+                SeekBarMath.positionToFraction(state.positionMs, dur)
             }
             .distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = 0f)
+    }.collectAsStateWithLifecycle(initialValue = initialProgress)
 
     LinearProgressIndicator(
         progress = { progress },
