@@ -15,13 +15,13 @@ import org.junit.Test
 class UpdateCheckerTest {
 
     @Test
-    fun permanentGitHubOwnerAndAppIdentityArePreservedForV1_5() {
+    fun permanentGitHubOwnerAndAppIdentityArePreservedForV1_6() {
         assertEquals("jitu62036-design", BuildConfig.UPDATE_GITHUB_OWNER)
         assertEquals("jitu62036-design/JitPlayer", BuildConfig.UPDATE_GITHUB_REPO)
         assertEquals("com.aistudio.auraplay.vqkrmx", BuildConfig.APPLICATION_ID)
-        assertEquals(6, BuildConfig.VERSION_CODE)
-        assertEquals("1.5", BuildConfig.VERSION_NAME)
-        assertEquals("v1.5", BuildConfig.RELEASE_TAG)
+        assertEquals(7, BuildConfig.VERSION_CODE)
+        assertEquals("1.6", BuildConfig.VERSION_NAME)
+        assertEquals("v1.6", BuildConfig.RELEASE_TAG)
     }
 
     @Test
@@ -47,17 +47,19 @@ class UpdateCheckerTest {
         val releaseV1_3 = releaseWith(tag = "v1.3")
         val releaseV1_4 = releaseWith(tag = "v1.4")
         val releaseV1_5 = releaseWith(tag = "v1.5")
+        val releaseV1_6 = releaseWith(tag = "v1.6")
         val releaseV1_1 = releaseWith(tag = "v1.1")
 
         // Users on 1.1 (versionCode 2) must detect v1.2 as a newer official release
         assertTrue(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_2, installedVersionCode = 2, installedVersionName = "1.1"))
 
-        // Users on 1.4 (versionCode 5) must see v1.4 as up-to-date and v1.5 as newer
-        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_2, installedVersionCode = 5, installedVersionName = "1.4"))
-        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_3, installedVersionCode = 5, installedVersionName = "1.4"))
-        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_4, installedVersionCode = 5, installedVersionName = "1.4"))
-        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_1, installedVersionCode = 5, installedVersionName = "1.4"))
-        assertTrue(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_5, installedVersionCode = 5, installedVersionName = "1.4"))
+        // Users on 1.5 (versionCode 6) must see v1.5 as up-to-date and v1.6 as newer
+        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_2, installedVersionCode = 6, installedVersionName = "1.5"))
+        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_3, installedVersionCode = 6, installedVersionName = "1.5"))
+        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_4, installedVersionCode = 6, installedVersionName = "1.5"))
+        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_5, installedVersionCode = 6, installedVersionName = "1.5"))
+        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_1, installedVersionCode = 6, installedVersionName = "1.5"))
+        assertTrue(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_6, installedVersionCode = 6, installedVersionName = "1.5"))
 
         val actionsRun6 = releaseWith(tag = "debug-apk-build-6-1")
         val actionsRun5 = releaseWith(tag = "debug-apk-build-5-1")
@@ -194,6 +196,108 @@ class UpdateCheckerTest {
         val fallbackText = (fallback.first() as ReleaseNoteBlock.BulletItem).runs.joinToString("") { it.text }
         assertTrue(fallbackText.contains("Performance improvements", ignoreCase = true))
         assertFalse(fallbackText.contains("com.aistudio.auraplay.vqkrmx"))
+    }
+
+    @Test
+    fun releaseNotesFormatter_parsesHtmlAndMarkdownImagesAndSanitizesScripts() {
+        val githubAttachment1 = "https://github.com/user-attachments/assets/a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+        val githubAttachment2 = "https://github.com/user-attachments/assets/99887766-5544-3322-1100-aabbccddeeff"
+        val githubUserImage = "https://user-images.githubusercontent.com/12345/preview.png"
+
+        val richGitHubReleaseNotes = """
+            <h2>What's New</h2>
+            <h3>Player &amp; UI Highlights</h3>
+            <ul>
+              <li>Added <strong>HTML &amp; Markdown</strong> rendering with <em>clickable</em> <a href="https://github.com/jitu62036-design/JitPlayer">release links</a></li>
+              <li>Improved <code>seekTo()</code> stability</li>
+            </ul>
+            <ol>
+              <li>Step one</li>
+              <li>Step two</li>
+            </ol>
+            <blockquote>Enjoy crisp thumbnails and smoother playback.</blockquote>
+
+            <p align="center">
+              <img width="1080" height="2400" alt="Home Screen Preview" src="$githubAttachment1" />
+            </p>
+
+            ![Player Preview]($githubAttachment2)
+            $githubUserImage
+            ![Duplicate]($githubAttachment1)
+
+            <script>alert('xss')</script>
+            <iframe src="https://evil.example.com/frame"></iframe>
+            <img src="javascript:alert(1)" alt="Malicious" />
+            <a href="javascript:alert(2)">Safe Label Only</a>
+
+            ---
+
+            <!-- jitplay-build-metadata -->
+            <details>
+            <summary>Build &amp; Verification Metadata</summary>
+
+            - **Version Name:** 1.6
+            - **versionCode:** 7
+            - **Application ID:** `com.aistudio.auraplay.vqkrmx`
+            - **Source Commit SHA:** `fedcba0987654321`
+            - **APK Filename:** `jitplay-v1.6.apk`
+            - **Signing Certificate SHA-256:** `11:22:33:44`
+            </details>
+        """.trimIndent()
+
+        val parsed = ReleaseNotesFormatter.parseReleaseNotes(richGitHubReleaseNotes)
+
+        // All 3 valid HTTPS images extracted in order, deduplicated, unsafe javascript: image rejected
+        assertEquals(3, parsed.images.size)
+        assertEquals(githubAttachment1, parsed.images[0].url)
+        assertEquals("Home Screen Preview", parsed.images[0].contentDescription)
+        assertEquals(githubAttachment2, parsed.images[1].url)
+        assertEquals("Player Preview", parsed.images[1].contentDescription)
+        assertEquals(githubUserImage, parsed.images[2].url)
+
+        val renderedText = parsed.blocks.joinToString("\n") { block ->
+            when (block) {
+                is ReleaseNoteBlock.Heading -> block.runs.joinToString("") { it.text }
+                is ReleaseNoteBlock.BulletItem -> block.runs.joinToString("") { it.text }
+                is ReleaseNoteBlock.NumberedItem -> "${block.number}. " + block.runs.joinToString("") { it.text }
+                is ReleaseNoteBlock.Quote -> block.runs.joinToString("") { it.text }
+                is ReleaseNoteBlock.Paragraph -> block.runs.joinToString("") { it.text }
+            }
+        }
+
+        // Clean formatted content preserved without raw HTML tags, scripts, image URLs, or technical metadata
+        assertTrue(renderedText.contains("Player & UI Highlights"))
+        assertTrue(renderedText.contains("Added HTML & Markdown rendering with clickable release links"))
+        assertTrue(renderedText.contains("1. Step one"))
+        assertTrue(renderedText.contains("2. Step two"))
+        assertTrue(renderedText.contains("Enjoy crisp thumbnails and smoother playback."))
+        assertTrue(renderedText.contains("Safe Label Only"))
+
+        assertFalse(renderedText.contains("<img", ignoreCase = true))
+        assertFalse(renderedText.contains("<ul>", ignoreCase = true))
+        assertFalse(renderedText.contains("<a ", ignoreCase = true))
+        assertFalse(renderedText.contains("<script", ignoreCase = true))
+        assertFalse(renderedText.contains("alert(", ignoreCase = true))
+        assertFalse(renderedText.contains("iframe", ignoreCase = true))
+        assertFalse(renderedText.contains(githubAttachment1))
+        assertFalse(renderedText.contains(githubAttachment2))
+        assertFalse(renderedText.contains(githubUserImage))
+        assertFalse(renderedText.contains("com.aistudio.auraplay.vqkrmx"))
+        assertFalse(renderedText.contains("fedcba0987654321"))
+
+        // Verify safe link preserved and unsafe javascript: link downgraded to plain text
+        val allLinks = parsed.blocks.flatMap { block ->
+            when (block) {
+                is ReleaseNoteBlock.Heading -> block.runs
+                is ReleaseNoteBlock.BulletItem -> block.runs
+                is ReleaseNoteBlock.NumberedItem -> block.runs
+                is ReleaseNoteBlock.Quote -> block.runs
+                is ReleaseNoteBlock.Paragraph -> block.runs
+            }
+        }.filterIsInstance<InlineRun.Link>()
+        assertEquals(1, allLinks.size)
+        assertEquals("release links", allLinks.first().text)
+        assertEquals("https://github.com/jitu62036-design/JitPlayer", allLinks.first().url)
     }
 
     private fun releaseWith(tag: String, notes: String = ""): GitHubReleaseInfo = GitHubReleaseInfo(

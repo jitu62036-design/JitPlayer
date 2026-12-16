@@ -19,7 +19,9 @@ import com.example.util.ArtworkPaletteExtractor
 import com.example.util.CrashDiagnostics
 import com.example.util.MediaThumbnailFetcher
 import com.example.util.MediaThumbnailKeyer
+import okhttp3.OkHttpClient
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 class AuraPlayApplication : Application(), ImageLoaderFactory {
 
@@ -71,6 +73,20 @@ class AuraPlayApplication : Application(), ImageLoaderFactory {
         val diskBytes = if (isLowRam) 32L * 1024L * 1024L else 64L * 1024L * 1024L
 
         return ImageLoader.Builder(this)
+            .okHttpClient {
+                OkHttpClient.Builder()
+                    .connectTimeout(15, TimeUnit.SECONDS)
+                    .readTimeout(30, TimeUnit.SECONDS)
+                    .followRedirects(true)
+                    .followSslRedirects(true)
+                    .addInterceptor { chain ->
+                        val request = chain.request().newBuilder()
+                            .header("User-Agent", "JitPlay-Android/${BuildConfig.VERSION_NAME}")
+                            .build()
+                        chain.proceed(request)
+                    }
+                    .build()
+            }
             .components {
                 add(MediaThumbnailKeyer())
                 add(MediaThumbnailFetcher.Factory(applicationContext))
