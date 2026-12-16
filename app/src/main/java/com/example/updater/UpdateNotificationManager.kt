@@ -69,15 +69,12 @@ object UpdateNotificationManager {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val summary = release.releaseNotes
-            .lineSequence()
-            .map { it.trim().removePrefix("-").removePrefix("*").trim() }
-            .firstOrNull { it.isNotBlank() }
-            ?: "${release.title} (${release.tagName}) is ready to download."
+        val summary = ReleaseNotesFormatter.extractPlainSummary(release)
+        val displayVersion = ReleaseNotesFormatter.formatDisplayVersion(release)
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("${context.getString(R.string.app_name)} ${context.getString(R.string.update_available_title)}: ${release.title}")
+            .setContentTitle("${context.getString(R.string.app_name)} ${context.getString(R.string.update_available_title)} ($displayVersion)")
             .setContentText(summary)
             .setStyle(NotificationCompat.BigTextStyle().bigText(summary))
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)

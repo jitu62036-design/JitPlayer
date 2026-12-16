@@ -499,22 +499,32 @@ jobs:
           echo "release_tag=${RELEASE_TAG}" >> "${GITHUB_OUTPUT}"
           echo "release_title=${RELEASE_TITLE}" >> "${GITHUB_OUTPUT}"
 
-          NOTES_SECTION=""
-          if [[ -n "${CUSTOM_NOTES:-}" ]]; then
-            NOTES_SECTION="${CUSTOM_NOTES}"$'\n\n'
+          if [[ -n "${CUSTOM_NOTES// }" ]]; then
+            USER_NOTES="$(printf '%s\n' "${CUSTOM_NOTES}" | sed -e 's/[[:space:]]*$//')"
+          else
+            USER_NOTES="- Performance improvements, stability enhancements, and bug fixes."
           fi
 
           RELEASE_NOTES="$(cat <<EOF
-          ${NOTES_SECTION}Stable release APK for **JitPlay v${VERSION_NAME}**.
+          ## What's New
+
+          ${USER_NOTES}
+
+          ---
+
+          <!-- jitplay-build-metadata -->
+          <details>
+          <summary>Build &amp; Verification Metadata</summary>
 
           - **Version Name:** ${VERSION_NAME}
           - **versionCode:** ${VERSION_CODE}
           - **Application ID:** \`${APP_ID}\`
-          - **Source Commit SHA:** ${GITHUB_SHA}
+          - **Source Commit SHA:** \`${GITHUB_SHA}\`
           - **APK Filename:** \`${APK_NAME}\`
           - **Signing Certificate SHA-256:** \`${APK_SHA256}\`
 
           Signed with the permanent JitPlay release keystore so all future updates install in-place without losing user data.
+          </details>
           EOF
           )"
 

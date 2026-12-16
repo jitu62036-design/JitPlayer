@@ -120,10 +120,12 @@
     <string name="update_up_to_date">You are on the latest version</string>
     <string name="update_repo_label">GitHub Repository (owner/repo)</string>
     <string name="update_configure_repo">Configure GitHub Repo</string>
-    <string name="update_downloading">Downloading update…</string>
-    <string name="update_verifying">Verifying APK integrity &amp; signature…</string>
+    <string name="update_downloading">Downloading Update</string>
+    <string name="update_verifying">Verifying Update</string>
+    <string name="update_whats_new">What\'s New</string>
+    <string name="update_dialog_subtitle">A new version is ready to install</string>
     <string name="update_install_permission_title">Install Permission Needed</string>
-    <string name="update_install_permission_desc">Allow JitPlay to install app updates in Android Settings, then tap Install Update.</string>
+    <string name="update_install_permission_desc">Allow JitPlay to install app updates in Android Settings, then tap Install Verified Update.</string>
     <string name="update_open_install_settings">Allow App Installs</string>
     <string name="update_install_ready">Install Verified Update</string>
     <string name="dynamic_artwork_colors">Dynamic Artwork Colors</string>
