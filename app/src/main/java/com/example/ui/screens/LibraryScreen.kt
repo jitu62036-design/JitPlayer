@@ -93,6 +93,7 @@ import com.example.ui.components.CompactMediaRow
 import com.example.ui.components.CompactPlaylistRow
 import com.example.ui.components.CreatePlaylistDialog
 import com.example.ui.components.DeleteMediaDialog
+import com.example.ui.components.FolderFilterBar
 import com.example.ui.components.HomePillTabBar
 import com.example.ui.components.MediaActionBottomSheet
 import com.example.ui.components.RenameMediaDialog
@@ -100,6 +101,7 @@ import com.example.ui.theme.JitPlayBlue
 import com.example.util.MediaThumbnailRequest
 import com.example.util.RefreshRateManager
 import com.example.viewmodel.AuraViewModel
+import com.example.viewmodel.FolderFilterUtils
 import coil.Coil
 import coil.request.ImageRequest
 import coil.size.Precision
@@ -127,6 +129,10 @@ fun LibraryScreen(
 ) {
     val allVideos by viewModel.allVideosCombined.collectAsStateWithLifecycle()
     val allSongs by viewModel.allAudioCombined.collectAsStateWithLifecycle()
+    val videoFolders by viewModel.videoFolders.collectAsStateWithLifecycle()
+    val audioFolders by viewModel.audioFolders.collectAsStateWithLifecycle()
+    val selectedVideoFolder by viewModel.selectedVideoFolder.collectAsStateWithLifecycle()
+    val selectedAudioFolder by viewModel.selectedAudioFolder.collectAsStateWithLifecycle()
     val selectedTab by viewModel.homeTab.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val sortField by viewModel.sortField.collectAsStateWithLifecycle()
@@ -152,6 +158,21 @@ fun LibraryScreen(
     val playlistsListState = rememberLazyListState()
     val foldersListState = rememberLazyListState()
 
+    var lastScrolledVideoFolder by remember { mutableStateOf(selectedVideoFolder) }
+    LaunchedEffect(selectedVideoFolder) {
+        if (lastScrolledVideoFolder != selectedVideoFolder) {
+            lastScrolledVideoFolder = selectedVideoFolder
+            videosListState.scrollToItem(0)
+        }
+    }
+    var lastScrolledAudioFolder by remember { mutableStateOf(selectedAudioFolder) }
+    LaunchedEffect(selectedAudioFolder) {
+        if (lastScrolledAudioFolder != selectedAudioFolder) {
+            lastScrolledAudioFolder = selectedAudioFolder
+            songsListState.scrollToItem(0)
+        }
+    }
+
     BackHandler(enabled = drillIn != null || searchExpanded) {
         when {
             drillIn != null -> drillIn = null
@@ -171,6 +192,12 @@ fun LibraryScreen(
     }
     val filteredSongs = remember(allSongs, searchQuery, sortField, sortAsc) {
         viewModel.filterAndSort(allSongs, searchQuery, sortField, sortAsc)
+    }
+    val folderFilteredVideos = remember(filteredVideos, selectedVideoFolder) {
+        FolderFilterUtils.filterByFolder(filteredVideos, selectedVideoFolder)
+    }
+    val folderFilteredSongs = remember(filteredSongs, selectedAudioFolder) {
+        FolderFilterUtils.filterByFolder(filteredSongs, selectedAudioFolder)
     }
     val filteredFolders = remember(filteredVideos, filteredSongs) {
         viewModel.groupByFolders(filteredVideos + filteredSongs)
@@ -354,6 +381,36 @@ fun LibraryScreen(
                 selectedTab = selectedTab,
                 onSelectTab = { tab -> viewModel.setHomeTab(tab) }
             )
+
+            // Horizontal Scrollable Text-Only Folder Filter Bar (Videos & Songs tabs only)
+            val activeFolderOptions = when (selectedTab) {
+                HomeTab.VIDEOS -> videoFolders
+                HomeTab.SONGS -> audioFolders
+                HomeTab.PLAYLISTS, HomeTab.FOLDERS -> emptyList()
+            }
+            val activeSelectedFolder = when (selectedTab) {
+                HomeTab.VIDEOS -> selectedVideoFolder
+                HomeTab.SONGS -> selectedAudioFolder
+                HomeTab.PLAYLISTS, HomeTab.FOLDERS -> null
+            }
+            AnimatedVisibility(
+                visible = (selectedTab == HomeTab.VIDEOS || selectedTab == HomeTab.SONGS) &&
+                    activeFolderOptions.isNotEmpty(),
+                enter = expandVertically(tween(180)) + fadeIn(tween(160)),
+                exit = shrinkVertically(tween(150)) + fadeOut(tween(120))
+            ) {
+                FolderFilterBar(
+                    folders = activeFolderOptions,
+                    selectedFolder = activeSelectedFolder,
+                    onSelectFolder = { folder ->
+                        when (selectedTab) {
+                            HomeTab.VIDEOS -> viewModel.selectVideoFolder(folder)
+                            HomeTab.SONGS -> viewModel.selectAudioFolder(folder)
+                            else -> Unit
+                        }
+                    }
+                )
+            }
         }
 
         if (isScanning) {
@@ -525,7 +582,7 @@ fun LibraryScreen(
             ) { tab ->
                 when (tab) {
                     HomeTab.VIDEOS -> {
-                        if (filteredVideos.isEmpty()) {
+                        if (folderFilteredVideos.isEmpty()) {
                             EmptyTabState(
                                 icon = Icons.Rounded.VideoLibrary,
                                 title = stringResource(R.string.empty_videos_title),
@@ -551,22 +608,22 @@ fun LibraryScreen(
                             )
                         } else {
                             CompactMediaList(
-                                items = filteredVideos,
+                                items = folderFilteredVideos,
                                 listState = videosListState,
                                 currentlyPlayingUri = currentlyPlayingUri,
                                 favoriteUris = favoriteUris,
                                 historyByUri = historyByUri,
-                                onPlay = { item -> onPlayMedia(item, filteredVideos, false) },
+                                onPlay = { item -> onPlayMedia(item, folderFilteredVideos, false) },
                                 onMore = { item ->
                                     actionTargetItem = item
-                                    actionQueue = filteredVideos
+                                    actionQueue = folderFilteredVideos
                                 }
                             )
                         }
                     }
 
                     HomeTab.SONGS -> {
-                        if (filteredSongs.isEmpty()) {
+                        if (folderFilteredSongs.isEmpty()) {
                             EmptyTabState(
                                 icon = Icons.Rounded.MusicNote,
                                 title = stringResource(R.string.empty_audio_title),
@@ -592,15 +649,15 @@ fun LibraryScreen(
                             )
                         } else {
                             CompactMediaList(
-                                items = filteredSongs,
+                                items = folderFilteredSongs,
                                 listState = songsListState,
                                 currentlyPlayingUri = currentlyPlayingUri,
                                 favoriteUris = favoriteUris,
                                 historyByUri = historyByUri,
-                                onPlay = { item -> onPlayMedia(item, filteredSongs, false) },
+                                onPlay = { item -> onPlayMedia(item, folderFilteredSongs, false) },
                                 onMore = { item ->
                                     actionTargetItem = item
-                                    actionQueue = filteredSongs
+                                    actionQueue = folderFilteredSongs
                                 }
                             )
                         }

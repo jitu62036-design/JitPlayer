@@ -6,11 +6,14 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,7 +22,11 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -42,7 +49,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +67,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -177,6 +187,124 @@ fun HomePillTabBar(
                     )
                 }
             }
+        }
+    }
+}
+
+/**
+ * Horizontally scrollable, text-only folder filter bar displayed directly beneath the main
+ * navigation tabs inside the Videos and Songs tabs.
+ */
+@Composable
+fun FolderFilterBar(
+    folders: List<String>,
+    selectedFolder: String?,
+    onSelectFolder: (String?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val allLabel = stringResource(R.string.tab_all)
+    val listState = rememberLazyListState()
+    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+
+    LaunchedEffect(selectedFolder, folders) {
+        if (selectedFolder == null) {
+            listState.animateScrollToItem(0)
+        }
+    }
+
+    LazyRow(
+        state = listState,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("folder_filter_bar"),
+        contentPadding = PaddingValues(horizontal = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        item(key = "folder_all", contentType = "folder_chip") {
+            FolderFilterChip(
+                label = allLabel,
+                selected = selectedFolder == null,
+                isDarkTheme = isDarkTheme,
+                onClick = { onSelectFolder(null) },
+                modifier = Modifier.testTag("folder_chip_all")
+            )
+        }
+
+        items(
+            items = folders,
+            key = { "folder_${it.lowercase()}" },
+            contentType = { "folder_chip" }
+        ) { folderName ->
+            val isSelected = selectedFolder != null && selectedFolder.equals(folderName, ignoreCase = true)
+            FolderFilterChip(
+                label = folderName,
+                selected = isSelected,
+                isDarkTheme = isDarkTheme,
+                onClick = { onSelectFolder(folderName) },
+                modifier = Modifier.testTag("folder_chip_${folderName.lowercase()}")
+            )
+        }
+    }
+}
+
+@Composable
+private fun FolderFilterChip(
+    label: String,
+    selected: Boolean,
+    isDarkTheme: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val inactiveBg = if (isDarkTheme) PillInactiveDark else PillInactiveLight
+    val inactiveFg = if (isDarkTheme) PillInactiveTextDark else PillInactiveTextLight
+    val inactiveBorder = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDarkTheme) 0.7f else 0.9f)
+
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) JitPlayBlue else inactiveBg,
+        animationSpec = tween(durationMillis = 180),
+        label = "folder_chip_bg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) JitPlayBlue else inactiveBorder,
+        animationSpec = tween(durationMillis = 180),
+        label = "folder_chip_border"
+    )
+    val fgColor by animateColorAsState(
+        targetValue = if (selected) Color.White else inactiveFg,
+        animationSpec = tween(durationMillis = 180),
+        label = "folder_chip_fg"
+    )
+
+    Box(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(18.dp))
+            .selectable(
+                selected = selected,
+                role = Role.Tab,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(bgColor)
+                .border(width = 1.dp, color = borderColor, shape = CircleShape)
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontSize = 12.5.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                ),
+                color = fgColor,
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }

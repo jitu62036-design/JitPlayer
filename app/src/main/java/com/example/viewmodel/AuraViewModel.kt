@@ -44,10 +44,33 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+object FolderFilterUtils {
+    fun extractFolderNames(items: List<MediaItemModel>): List<String> {
+        return items
+            .asSequence()
+            .map { it.folderName.trim() }
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }
+            .sortedBy { it.lowercase() }
+            .toList()
+    }
+
+    fun filterByFolder(items: List<MediaItemModel>, selectedFolder: String?): List<MediaItemModel> {
+        val target = selectedFolder?.trim()?.takeIf { it.isNotEmpty() } ?: return items
+        return items.filter { it.folderName.trim().equals(target, ignoreCase = true) }
+    }
+
+    fun resolveActiveFolder(selectedFolder: String?, availableFolders: List<String>): String? {
+        val target = selectedFolder?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return availableFolders.firstOrNull { it.equals(target, ignoreCase = true) }
+    }
+}
 
 class AuraViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -91,6 +114,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     private val _homeTab = MutableStateFlow(HomeTab.VIDEOS)
     val homeTab: StateFlow<HomeTab> = _homeTab.asStateFlow()
 
+    private val _selectedVideoFolder = MutableStateFlow<String?>(null)
+    private val _selectedAudioFolder = MutableStateFlow<String?>(null)
+
     val recentHistory: StateFlow<List<PlaybackHistoryEntity>> = dao.observeRecentHistory()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -129,6 +155,22 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     val allAudioCombined: StateFlow<List<MediaItemModel>> = combine(_audio, _safMedia) { scanned, saf ->
         (scanned + saf.filter { it.mediaType == MediaType.AUDIO }).distinctBy { it.uri }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val videoFolders: StateFlow<List<String>> = allVideosCombined
+        .map { FolderFilterUtils.extractFolderNames(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val audioFolders: StateFlow<List<String>> = allAudioCombined
+        .map { FolderFilterUtils.extractFolderNames(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val selectedVideoFolder: StateFlow<String?> = combine(_selectedVideoFolder, videoFolders) { selected, folders ->
+        FolderFilterUtils.resolveActiveFolder(selected, folders)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val selectedAudioFolder: StateFlow<String?> = combine(_selectedAudioFolder, audioFolders) { selected, folders ->
+        FolderFilterUtils.resolveActiveFolder(selected, folders)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private var refreshJob: Job? = null
     private var observerDebounceJob: Job? = null
@@ -189,6 +231,20 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 _videos.value = v
                 _audio.value = a
+                val latestVideoFolders = FolderFilterUtils.extractFolderNames(
+                    (v + _safMedia.value.filter { it.mediaType == MediaType.VIDEO }).distinctBy { it.uri }
+                )
+                _selectedVideoFolder.value = FolderFilterUtils.resolveActiveFolder(
+                    _selectedVideoFolder.value,
+                    latestVideoFolders
+                )
+                val latestAudioFolders = FolderFilterUtils.extractFolderNames(
+                    (a + _safMedia.value.filter { it.mediaType == MediaType.AUDIO }).distinctBy { it.uri }
+                )
+                _selectedAudioFolder.value = FolderFilterUtils.resolveActiveFolder(
+                    _selectedAudioFolder.value,
+                    latestAudioFolders
+                )
             } finally {
                 _isScanning.value = false
             }
@@ -231,6 +287,26 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setHomeTab(tab: HomeTab) {
         _homeTab.value = tab
+    }
+
+    fun selectVideoFolder(folder: String?) {
+        _selectedVideoFolder.value = folder?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    fun selectAudioFolder(folder: String?) {
+        _selectedAudioFolder.value = folder?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    @androidx.annotation.VisibleForTesting
+    internal fun updateMediaForTesting(videos: List<MediaItemModel>, audio: List<MediaItemModel>) {
+        refreshJob?.cancel()
+        observerDebounceJob?.cancel()
+        _videos.value = videos
+        _audio.value = audio
+        val latestVideoFolders = FolderFilterUtils.extractFolderNames(videos)
+        _selectedVideoFolder.value = FolderFilterUtils.resolveActiveFolder(_selectedVideoFolder.value, latestVideoFolders)
+        val latestAudioFolders = FolderFilterUtils.extractFolderNames(audio)
+        _selectedAudioFolder.value = FolderFilterUtils.resolveActiveFolder(_selectedAudioFolder.value, latestAudioFolders)
     }
 
     fun filterAndSort(items: List<MediaItemModel>, query: String, sort: SortField, asc: Boolean): List<MediaItemModel> {

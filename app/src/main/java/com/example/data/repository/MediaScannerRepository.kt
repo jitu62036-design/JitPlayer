@@ -78,8 +78,15 @@ class MediaScannerRepository(private val context: Context) {
                     val w = cursor.getInt(widthCol)
                     val h = cursor.getInt(heightCol)
                     val res = if (w > 0 && h > 0) formatResolutionBadge(w, h) else ""
-                    val folder = cursor.getString(bucketCol)?.takeIf { it.isNotBlank() } ?: "Videos"
-                    val relPath = if (relPathCol >= 0) cursor.getString(relPathCol).orEmpty() else folder
+                    val rawBucket = cursor.getString(bucketCol)?.trim().orEmpty()
+                    val relPath = if (relPathCol >= 0) cursor.getString(relPathCol).orEmpty() else ""
+                    val folder = resolveFolderName(
+                        bucketDisplayName = rawBucket,
+                        relativePath = relPath,
+                        filePath = null,
+                        fallback = "Videos"
+                    )
+                    val resolvedPath = relPath.ifBlank { folder }
 
                     list.add(
                         MediaItemModel(
@@ -89,7 +96,7 @@ class MediaScannerRepository(private val context: Context) {
                             displayName = displayName,
                             mediaType = MediaType.VIDEO,
                             folderName = folder,
-                            folderPath = relPath,
+                            folderPath = resolvedPath,
                             durationMs = cursor.getLong(durCol).coerceAtLeast(0L),
                             sizeBytes = cursor.getLong(sizeCol).coerceAtLeast(0L),
                             dateAddedSec = cursor.getLong(dateCol),
@@ -125,6 +132,9 @@ class MediaScannerRepository(private val context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 add(MediaStore.Audio.Media.BUCKET_DISPLAY_NAME)
                 add(MediaStore.Audio.Media.RELATIVE_PATH)
+            } else {
+                @Suppress("DEPRECATION")
+                add(MediaStore.Audio.Media.DATA)
             }
         }.toTypedArray()
 
@@ -154,6 +164,10 @@ class MediaScannerRepository(private val context: Context) {
                 val relPathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     cursor.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH)
                 } else -1
+                val dataCol = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                    @Suppress("DEPRECATION")
+                    cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
+                } else -1
 
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idCol)
@@ -163,8 +177,16 @@ class MediaScannerRepository(private val context: Context) {
                     val uri = ContentUris.withAppendedId(collection, id).toString()
                     val albumId = cursor.getLong(albumIdCol)
                     val artUri = if (albumId > 0L) ContentUris.withAppendedId(albumArtBase, albumId).toString() else null
-                    val folder = if (bucketCol >= 0) cursor.getString(bucketCol).orEmpty().ifBlank { "Music" } else "Music"
-                    val relPath = if (relPathCol >= 0) cursor.getString(relPathCol).orEmpty() else folder
+                    val rawBucket = if (bucketCol >= 0) cursor.getString(bucketCol).orEmpty().trim() else ""
+                    val relPath = if (relPathCol >= 0) cursor.getString(relPathCol).orEmpty() else ""
+                    val legacyPath = if (dataCol >= 0) cursor.getString(dataCol) else null
+                    val folder = resolveFolderName(
+                        bucketDisplayName = rawBucket,
+                        relativePath = relPath,
+                        filePath = legacyPath,
+                        fallback = "Music"
+                    )
+                    val resolvedPath = relPath.ifBlank { legacyPath?.let { File(it).parent }.orEmpty().ifBlank { folder } }
                     val artist = cursor.getString(artistCol)?.takeUnless { it == "<unknown>" } ?: "Unknown Artist"
                     val album = cursor.getString(albumCol)?.takeUnless { it == "<unknown>" } ?: "Unknown Album"
 
@@ -176,7 +198,7 @@ class MediaScannerRepository(private val context: Context) {
                             displayName = displayName,
                             mediaType = MediaType.AUDIO,
                             folderName = folder,
-                            folderPath = relPath,
+                            folderPath = resolvedPath,
                             durationMs = cursor.getLong(durCol).coerceAtLeast(0L),
                             sizeBytes = cursor.getLong(sizeCol).coerceAtLeast(0L),
                             dateAddedSec = cursor.getLong(dateCol),
@@ -339,5 +361,30 @@ class MediaScannerRepository(private val context: Context) {
             longSide >= 1280 || shortSide >= 720 -> "720p"
             else -> "${shortSide}p"
         }
+    }
+
+    internal fun resolveFolderName(
+        bucketDisplayName: String?,
+        relativePath: String?,
+        filePath: String?,
+        fallback: String
+    ): String {
+        val bucket = bucketDisplayName?.trim()?.takeIf { it.isNotEmpty() }
+        if (bucket != null) return bucket
+
+        val relLeaf = relativePath
+            ?.trim()
+            ?.trimEnd('/', '\\')
+            ?.substringAfterLast('/')
+            ?.substringAfterLast('\\')
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+        if (relLeaf != null) return relLeaf
+
+        val parentName = filePath
+            ?.let { runCatching { File(it).parentFile?.name }.getOrNull() }
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+        return parentName ?: fallback
     }
 }
