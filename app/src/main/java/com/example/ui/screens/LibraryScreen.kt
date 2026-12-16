@@ -769,6 +769,7 @@ fun LibraryScreen(
                         if (filteredFolders.isEmpty()) {
                             EmptyTabState(
                                 icon = Icons.Rounded.FolderOpen,
+                                iconDrawableRes = R.drawable.img_folder_default_3d,
                                 title = stringResource(R.string.empty_folders_title),
                                 desc = if (hasMediaPermission) {
                                     stringResource(R.string.empty_folders_granted_desc)
@@ -961,7 +962,8 @@ private fun EmptyTabState(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
     secondaryActionLabel: String? = null,
-    onSecondaryAction: (() -> Unit)? = null
+    onSecondaryAction: (() -> Unit)? = null,
+    iconDrawableRes: Int? = null
 ) {
     Box(
         modifier = Modifier
@@ -973,19 +975,28 @@ private fun EmptyTabState(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(JitPlayBlue.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
+            if (iconDrawableRes != null) {
+                Image(
+                    painter = painterResource(id = iconDrawableRes),
                     contentDescription = null,
-                    tint = JitPlayBlue,
-                    modifier = Modifier.size(30.dp)
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(64.dp)
                 )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(JitPlayBlue.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = JitPlayBlue,
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
             }
             Text(
                 text = title,

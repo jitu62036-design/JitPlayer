@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,7 +19,6 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.Icon
@@ -33,6 +33,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -40,6 +43,7 @@ import com.example.data.model.MediaFolder
 import com.example.data.model.MediaItemModel
 import com.example.data.model.MediaType
 import com.example.ui.theme.JitPlayBlue
+import com.example.util.FolderIconResolver
 import com.example.util.FormatUtils
 
 /**
@@ -219,20 +223,17 @@ fun CompactFolderRow(
             .padding(horizontal = 16.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
+        val iconRes = remember(folder.name, folder.path, folder.items) {
+            FolderIconResolver.resolveFolderIconRes(folder)
+        }
+        Image(
+            painter = painterResource(id = iconRes),
+            contentDescription = "${folder.name} folder",
+            contentScale = ContentScale.Fit,
             modifier = Modifier
                 .size(48.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(JitPlayBlue.copy(alpha = 0.14f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Folder,
-                contentDescription = null,
-                tint = JitPlayBlue,
-                modifier = Modifier.size(24.dp)
-            )
-        }
+                .testTag("folder_row_icon_${folder.name.trim().lowercase()}")
+        )
         Spacer(Modifier.width(12.dp))
         Column(
             modifier = Modifier.weight(1f),

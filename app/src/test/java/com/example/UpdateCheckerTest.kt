@@ -15,13 +15,13 @@ import org.junit.Test
 class UpdateCheckerTest {
 
     @Test
-    fun permanentGitHubOwnerAndAppIdentityArePreservedForV1_7() {
+    fun permanentGitHubOwnerAndAppIdentityArePreservedForV1_8() {
         assertEquals("jitu62036-design", BuildConfig.UPDATE_GITHUB_OWNER)
         assertEquals("jitu62036-design/JitPlayer", BuildConfig.UPDATE_GITHUB_REPO)
         assertEquals("com.aistudio.auraplay.vqkrmx", BuildConfig.APPLICATION_ID)
-        assertEquals(8, BuildConfig.VERSION_CODE)
-        assertEquals("1.7", BuildConfig.VERSION_NAME)
-        assertEquals("v1.7", BuildConfig.RELEASE_TAG)
+        assertEquals(9, BuildConfig.VERSION_CODE)
+        assertEquals("1.8", BuildConfig.VERSION_NAME)
+        assertEquals("v1.8", BuildConfig.RELEASE_TAG)
     }
 
     @Test
@@ -49,19 +49,21 @@ class UpdateCheckerTest {
         val releaseV1_5 = releaseWith(tag = "v1.5")
         val releaseV1_6 = releaseWith(tag = "v1.6")
         val releaseV1_7 = releaseWith(tag = "v1.7")
+        val releaseV1_8 = releaseWith(tag = "v1.8")
         val releaseV1_1 = releaseWith(tag = "v1.1")
 
         // Users on 1.1 (versionCode 2) must detect v1.2 as a newer official release
         assertTrue(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_2, installedVersionCode = 2, installedVersionName = "1.1"))
 
-        // Users on 1.6 (versionCode 7) must see v1.6 as up-to-date and v1.7 as newer
-        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_2, installedVersionCode = 7, installedVersionName = "1.6"))
-        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_3, installedVersionCode = 7, installedVersionName = "1.6"))
-        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_4, installedVersionCode = 7, installedVersionName = "1.6"))
-        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_5, installedVersionCode = 7, installedVersionName = "1.6"))
-        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_6, installedVersionCode = 7, installedVersionName = "1.6"))
-        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_1, installedVersionCode = 7, installedVersionName = "1.6"))
-        assertTrue(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_7, installedVersionCode = 7, installedVersionName = "1.6"))
+        // Users on 1.7 (versionCode 8) must see v1.7 and older as up-to-date and v1.8 as newer
+        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_2, installedVersionCode = 8, installedVersionName = "1.7"))
+        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_3, installedVersionCode = 8, installedVersionName = "1.7"))
+        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_4, installedVersionCode = 8, installedVersionName = "1.7"))
+        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_5, installedVersionCode = 8, installedVersionName = "1.7"))
+        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_6, installedVersionCode = 8, installedVersionName = "1.7"))
+        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_7, installedVersionCode = 8, installedVersionName = "1.7"))
+        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_1, installedVersionCode = 8, installedVersionName = "1.7"))
+        assertTrue(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_8, installedVersionCode = 8, installedVersionName = "1.7"))
 
         val actionsRun6 = releaseWith(tag = "debug-apk-build-6-1")
         val actionsRun5 = releaseWith(tag = "debug-apk-build-5-1")
