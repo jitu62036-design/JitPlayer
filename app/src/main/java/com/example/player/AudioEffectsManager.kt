@@ -10,11 +10,17 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
+/**
+ * Manages Android native AudioEffects lazily so native Equalizer/BassBoost/Virtualizer handles
+ * are ONLY allocated when audio effects are actually enabled. This prevents AudioFlinger/HAL
+ * instability and unnecessary DSP CPU overhead during normal playback.
+ */
 class AudioEffectsManager {
 
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
     private var virtualizer: Virtualizer? = null
+    private var currentSessionId: Int = 0
     private var attachedSessionId: Int = 0
 
     private val _state = MutableStateFlow(
@@ -41,51 +47,73 @@ class AudioEffectsManager {
         "Classical" to listOf(200, 100, 0, 250, 400)
     )
 
+    @Synchronized
     fun attachToSession(audioSessionId: Int) {
-        if (audioSessionId <= 0 || audioSessionId == attachedSessionId) return
-        release()
-        attachedSessionId = audioSessionId
+        if (audioSessionId <= 0) return
+        currentSessionId = audioSessionId
+        if (!_state.value.enabled) {
+            // Defer native audiofx allocation until the user actually enables EQ/FX
+            if (attachedSessionId != 0 && attachedSessionId != audioSessionId) {
+                releaseNativeHandles()
+            }
+            return
+        }
+        if (audioSessionId == attachedSessionId && equalizer != null) return
+        attachNativeHandles(audioSessionId)
+    }
+
+    @Synchronized
+    private fun attachNativeHandles(audioSessionId: Int) {
+        releaseNativeHandles()
+        if (audioSessionId <= 0) return
 
         val current = _state.value
         runCatching {
             val eq = Equalizer(0, audioSessionId)
             val range = eq.bandLevelRange
-            val minMb = range[0].toInt()
-            val maxMb = range[1].toInt()
-            val bandCount = eq.numberOfBands.toInt()
-            val bands = (0 until bandCount).map { i ->
-                val targetLevel = current.bands.getOrNull(i)?.levelMb?.coerceIn(minMb, maxMb)
-                    ?: eq.getBandLevel(i.toShort()).toInt()
-                runCatching { eq.setBandLevel(i.toShort(), targetLevel.toShort()) }
-                EqualizerBandUi(
-                    index = i,
-                    centerFreqHz = eq.getCenterFreq(i.toShort()) / 1000,
-                    levelMb = targetLevel
-                )
+            val rawMin = range.getOrNull(0)?.toInt() ?: -1500
+            val rawMax = range.getOrNull(1)?.toInt() ?: 1500
+            val minMb = minOf(rawMin, rawMax - 100)
+            val maxMb = maxOf(rawMax, minMb + 100)
+            val bandCount = eq.numberOfBands.toInt().coerceIn(0, 16)
+            val bands = if (bandCount > 0) {
+                (0 until bandCount).map { i ->
+                    val targetLevel = current.bands.getOrNull(i)?.levelMb?.coerceIn(minMb, maxMb)
+                        ?: runCatching { eq.getBandLevel(i.toShort()).toInt() }.getOrDefault(0).coerceIn(minMb, maxMb)
+                    runCatching { eq.setBandLevel(i.toShort(), targetLevel.toShort()) }
+                    EqualizerBandUi(
+                        index = i,
+                        centerFreqHz = runCatching { eq.getCenterFreq(i.toShort()) / 1000 }.getOrDefault(1000),
+                        levelMb = targetLevel
+                    )
+                }
+            } else {
+                defaultBands()
             }
             eq.enabled = current.enabled
             equalizer = eq
 
-            val bass = runCatching {
+            bassBoost = runCatching {
                 BassBoost(0, audioSessionId).apply {
-                    enabled = current.enabled && current.bassBoostStrength > 0
+                    val active = current.enabled && current.bassBoostStrength > 0
+                    enabled = active
                     if (strengthSupported) {
                         setStrength(current.bassBoostStrength.coerceIn(0, 1000).toShort())
                     }
                 }
             }.getOrNull()
-            bassBoost = bass
 
-            val virt = runCatching {
+            virtualizer = runCatching {
                 Virtualizer(0, audioSessionId).apply {
-                    enabled = current.enabled && current.virtualizerStrength > 0
+                    val active = current.enabled && current.virtualizerStrength > 0
+                    enabled = active
                     if (strengthSupported) {
                         setStrength(current.virtualizerStrength.coerceIn(0, 1000).toShort())
                     }
                 }
             }.getOrNull()
-            virtualizer = virt
 
+            attachedSessionId = audioSessionId
             _state.update {
                 it.copy(
                     supported = true,
@@ -95,22 +123,36 @@ class AudioEffectsManager {
                 )
             }
         }.onFailure {
+            releaseNativeHandles()
             _state.update { it.copy(supported = false) }
         }
     }
 
+    @Synchronized
     fun setEnabled(enabled: Boolean) {
         _state.update { it.copy(enabled = enabled) }
-        runCatching { equalizer?.enabled = enabled }
-        runCatching { bassBoost?.enabled = enabled && _state.value.bassBoostStrength > 0 }
-        runCatching { virtualizer?.enabled = enabled && _state.value.virtualizerStrength > 0 }
+        if (enabled) {
+            if (currentSessionId > 0 && (equalizer == null || attachedSessionId != currentSessionId)) {
+                attachNativeHandles(currentSessionId)
+            } else {
+                runCatching { equalizer?.enabled = true }
+                runCatching { bassBoost?.enabled = _state.value.bassBoostStrength > 0 }
+                runCatching { virtualizer?.enabled = _state.value.virtualizerStrength > 0 }
+            }
+        } else {
+            // Release native handles when disabled to free DSP resources & avoid HAL issues
+            releaseNativeHandles()
+        }
     }
 
+    @Synchronized
     fun setBandLevel(bandIndex: Int, levelMb: Int) {
         val current = _state.value
         val clamped = levelMb.coerceIn(current.minLevelMb, current.maxLevelMb)
-        runCatching {
-            equalizer?.setBandLevel(bandIndex.toShort(), clamped.toShort())
+        if (bandIndex >= 0 && bandIndex < current.bands.size) {
+            runCatching {
+                equalizer?.setBandLevel(bandIndex.toShort(), clamped.toShort())
+            }
         }
         _state.update { state ->
             state.copy(
@@ -122,6 +164,7 @@ class AudioEffectsManager {
         }
     }
 
+    @Synchronized
     fun applyPreset(name: String) {
         val values = presets[name] ?: return
         val current = _state.value
@@ -139,6 +182,7 @@ class AudioEffectsManager {
         }
     }
 
+    @Synchronized
     fun setBassBoost(strength: Int) {
         val clamped = strength.coerceIn(0, 1000)
         _state.update { it.copy(bassBoostStrength = clamped) }
@@ -150,6 +194,7 @@ class AudioEffectsManager {
         }
     }
 
+    @Synchronized
     fun setVirtualizer(strength: Int) {
         val clamped = strength.coerceIn(0, 1000)
         _state.update { it.copy(virtualizerStrength = clamped) }
@@ -161,14 +206,38 @@ class AudioEffectsManager {
         }
     }
 
+    @Synchronized
     fun restoreSaved(enabled: Boolean, preset: String, bass: Int, virt: Int) {
-        setEnabled(enabled)
-        if (presets.containsKey(preset)) applyPreset(preset)
-        setBassBoost(bass)
-        setVirtualizer(virt)
+        _state.update {
+            it.copy(
+                enabled = enabled,
+                bassBoostStrength = bass.coerceIn(0, 1000),
+                virtualizerStrength = virt.coerceIn(0, 1000)
+            )
+        }
+        if (presets.containsKey(preset)) {
+            applyPreset(preset)
+        }
+        if (enabled && currentSessionId > 0) {
+            attachNativeHandles(currentSessionId)
+        }
     }
 
+    @Synchronized
+    fun detachActiveEffects() {
+        releaseNativeHandles()
+    }
+
+    @Synchronized
     fun release() {
+        releaseNativeHandles()
+        currentSessionId = 0
+    }
+
+    private fun releaseNativeHandles() {
+        runCatching { equalizer?.enabled = false }
+        runCatching { bassBoost?.enabled = false }
+        runCatching { virtualizer?.enabled = false }
         runCatching { equalizer?.release() }
         runCatching { bassBoost?.release() }
         runCatching { virtualizer?.release() }

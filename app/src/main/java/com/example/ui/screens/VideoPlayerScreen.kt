@@ -8,6 +8,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.util.Rational
 import android.view.ViewGroup
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -104,6 +105,7 @@ import com.example.data.model.AspectRatioMode
 import com.example.data.model.DecoderMode
 import com.example.player.PlaybackController
 import com.example.util.FormatUtils
+import com.example.util.findActivity
 import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.abs
@@ -125,7 +127,7 @@ fun VideoPlayerScreen(
     onSwitchToBackgroundAudio: () -> Unit
 ) {
     val context = LocalContext.current
-    val activity = context as? Activity
+    val activity = remember(context) { context.findActivity() }
     val uiState by controller.uiState.collectAsStateWithLifecycle()
 
     var controlsVisible by remember { mutableStateOf(true) }
@@ -142,6 +144,11 @@ fun VideoPlayerScreen(
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
 
+    // Slider scrub state to prevent out-of-range crashes and seek spam
+    var isSliderScrubbing by remember { mutableStateOf(false) }
+    var sliderScrubPosMs by remember { mutableLongStateOf(0L) }
+    var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
+
     // Gesture HUD state
     var activeGesture by remember { mutableStateOf(ActiveGestureMode.NONE) }
     var brightnessLevel by remember {
@@ -149,10 +156,16 @@ fun VideoPlayerScreen(
             activity?.window?.attributes?.screenBrightness?.takeIf { it >= 0f } ?: 0.5f
         )
     }
-    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
-    val maxVolume = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
+    val audioManager = remember(context) {
+        context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
+    val maxVolume = remember(audioManager) {
+        audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 15
+    }
     var volumeFraction by remember {
-        mutableFloatStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume)
+        mutableFloatStateOf(
+            (audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC)?.toFloat() ?: 7f) / maxVolume
+        )
     }
     var seekPreviewPositionMs by remember { mutableLongStateOf(0L) }
     var seekDeltaMs by remember { mutableLongStateOf(0L) }
@@ -169,14 +182,27 @@ fun VideoPlayerScreen(
         }
     }
 
-    // Manage immersive system bars & restore orientation on leave
-    DisposableEffect(Unit) {
+    // Manage immersive system bars, brightness, surface cleanup & restore orientation on leave
+    DisposableEffect(activity) {
         val window = activity?.window
         val insetsController = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
         insetsController?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         insetsController?.hide(WindowInsetsCompat.Type.systemBars())
 
         onDispose {
+            // Detach PlayerView from singleton ExoPlayer immediately to prevent Surface/Activity leaks
+            playerViewRef?.let { view ->
+                view.player = null
+                view.keepScreenOn = false
+            }
+            playerViewRef = null
+            window?.let { w ->
+                runCatching {
+                    val lp = w.attributes
+                    lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                    w.attributes = lp
+                }
+            }
             insetsController?.show(WindowInsetsCompat.Type.systemBars())
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             controller.onVideoScreenClosed()
@@ -213,7 +239,7 @@ fun VideoPlayerScreen(
         }
     }
 
-    val player = remember(uiState.decoderMode) { controller.getOrCreatePlayer() }
+    val player = remember(uiState.decoderMode, uiState.playerRevision) { controller.getOrCreatePlayer() }
 
     Box(
         modifier = Modifier
@@ -238,24 +264,34 @@ fun VideoPlayerScreen(
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     useController = false
-                    keepScreenOn = true
+                    keepScreenOn = uiState.isPlaying
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
                     subtitleView?.visibility = android.view.View.GONE // Custom synced Compose subtitle overlay handles rendering
                     this.player = player
+                    playerViewRef = this
                 }
             },
             update = { view ->
+                playerViewRef = view
                 if (view.player !== player) {
                     view.player = player
                 }
+                view.keepScreenOn = uiState.isPlaying || uiState.isBuffering
                 view.resizeMode = when (uiState.aspectRatioMode) {
                     AspectRatioMode.FIT, AspectRatioMode.RATIO_16_9, AspectRatioMode.RATIO_4_3 ->
                         AspectRatioFrameLayout.RESIZE_MODE_FIT
                     AspectRatioMode.FILL -> AspectRatioFrameLayout.RESIZE_MODE_FILL
                     AspectRatioMode.CROP -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                }
+            },
+            onRelease = { view ->
+                view.player = null
+                view.keepScreenOn = false
+                if (playerViewRef === view) {
+                    playerViewRef = null
                 }
             },
             modifier = videoFrameModifier.graphicsLayer {
@@ -300,7 +336,7 @@ fun VideoPlayerScreen(
                             val startY = down.position.y
                             var mode = ActiveGestureMode.NONE
                             val startBrightness = brightnessLevel
-                            val startVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume
+                            val startVol = (audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC)?.toFloat() ?: 7f) / maxVolume
                             val startPosMs = controller.uiState.value.positionMs
                             val durMs = controller.uiState.value.durationMs.coerceAtLeast(1L)
 
@@ -356,7 +392,9 @@ fun VideoPlayerScreen(
                                         val nextV = (startVol - (dy / (h * 0.65f))).coerceIn(0f, 1f)
                                         volumeFraction = nextV
                                         val targetInt = (nextV * maxVolume).toInt().coerceIn(0, maxVolume)
-                                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetInt, 0)
+                                        runCatching {
+                                            audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, targetInt, 0)
+                                        }
                                         change.consume()
                                     }
 
@@ -736,19 +774,31 @@ fun VideoPlayerScreen(
                             .safeDrawingPadding()
                             .padding(horizontal = 16.dp, vertical = 10.dp)
                     ) {
+                        val safeDurationMs = uiState.durationMs.coerceAtLeast(1L)
+                        val displayedPositionMs = (if (isSliderScrubbing) sliderScrubPosMs else uiState.positionMs)
+                            .coerceIn(0L, safeDurationMs)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = FormatUtils.formatDuration(uiState.positionMs),
+                                text = FormatUtils.formatDuration(displayedPositionMs),
                                 color = Color.White,
                                 style = MaterialTheme.typography.labelMedium
                             )
                             Slider(
-                                value = uiState.positionMs.toFloat(),
-                                onValueChange = { controller.seekTo(it.toLong()) },
-                                valueRange = 0f..uiState.durationMs.coerceAtLeast(1L).toFloat(),
+                                value = displayedPositionMs.toFloat(),
+                                onValueChange = {
+                                    isSliderScrubbing = true
+                                    sliderScrubPosMs = it.toLong().coerceIn(0L, safeDurationMs)
+                                },
+                                onValueChangeFinished = {
+                                    if (isSliderScrubbing) {
+                                        controller.seekTo(sliderScrubPosMs)
+                                        isSliderScrubbing = false
+                                    }
+                                },
+                                valueRange = 0f..safeDurationMs.toFloat(),
                                 colors = SliderDefaults.colors(
                                     thumbColor = MaterialTheme.colorScheme.primary,
                                     activeTrackColor = MaterialTheme.colorScheme.primary,

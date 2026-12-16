@@ -221,7 +221,7 @@ class MediaScannerRepository(private val context: Context) {
             var resolution = ""
 
             val retriever = MediaMetadataRetriever()
-            runCatching {
+            try {
                 retriever.setDataSource(context, uri)
                 durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
                 artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST).orEmpty()
@@ -229,8 +229,11 @@ class MediaScannerRepository(private val context: Context) {
                 val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
                 val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
                 if (w > 0 && h > 0) resolution = formatResolutionBadge(w, h)
+            } catch (_: Throwable) {
+                // Unsupported or inaccessible metadata; fall back to ExoPlayer inspection at playback time
+            } finally {
+                runCatching { retriever.release() }
             }
-            runCatching { retriever.release() }
 
             MediaItemModel(
                 id = "saf_${uri.toString().hashCode()}",
@@ -263,8 +266,10 @@ class MediaScannerRepository(private val context: Context) {
         out: MutableList<MediaItemModel>,
         depth: Int
     ) {
-        if (depth > 2) return
-        for (doc in dir.listFiles()) {
+        if (depth > 2 || out.size >= MAX_SAF_ITEMS) return
+        val children = runCatching { dir.listFiles() }.getOrDefault(emptyArray())
+        for (doc in children) {
+            if (out.size >= MAX_SAF_ITEMS) break
             if (doc.isDirectory) {
                 collectDocuments(doc, doc.name ?: folderName, out, depth + 1)
             } else if (doc.isFile) {
@@ -382,5 +387,9 @@ class MediaScannerRepository(private val context: Context) {
             longSide >= 1280 || shortSide >= 720 -> "720p"
             else -> "${shortSide}p"
         }
+    }
+
+    companion object {
+        private const val MAX_SAF_ITEMS = 5_000
     }
 }

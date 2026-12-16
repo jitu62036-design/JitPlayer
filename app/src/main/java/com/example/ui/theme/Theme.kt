@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import com.example.data.model.AccentPreset
 import com.example.data.model.ThemeMode
+import com.example.util.findActivity
 
 private fun accentTriple(preset: AccentPreset, isDark: Boolean): Triple<Color, Color, Color> = when (preset) {
     AccentPreset.CYAN -> Triple(if (isDark) CyanPrimary else CyanPrimaryDark, CyanSecondary, CyanTertiary)
@@ -148,7 +149,7 @@ fun AuraPlayTheme(
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
-            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            val window = view.context.findActivity()?.window ?: return@SideEffect
             val insetsController = WindowCompat.getInsetsController(window, view)
             insetsController.isAppearanceLightStatusBars = !isDark
             insetsController.isAppearanceLightNavigationBars = !isDark

@@ -8,7 +8,9 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.example.AuraPlayApplication
 import com.example.data.prefs.UserPreferencesRepository
+import com.example.util.CrashDiagnostics
 import kotlinx.coroutines.flow.first
 import java.util.concurrent.TimeUnit
 
@@ -18,25 +20,31 @@ class UpdateCheckWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        val prefs = UserPreferencesRepository(applicationContext)
-        val settings = prefs.settingsFlow.first()
-        val repo = settings.githubRepo.trim()
-        if (repo.isBlank()) return Result.success()
+        return runCatching {
+            val app = applicationContext as? AuraPlayApplication
+            val prefs = app?.preferences ?: UserPreferencesRepository(applicationContext)
+            val settings = prefs.settingsFlow.first()
+            val repo = settings.githubRepo.trim()
+            if (repo.isBlank()) return@runCatching Result.success()
 
-        val updater = GitHubReleaseUpdater(applicationContext)
-        val fetchResult = updater.fetchLatestRelease(repo)
-        prefs.setLastUpdateCheckMs(System.currentTimeMillis())
+            val updater = app?.releaseUpdater ?: GitHubReleaseUpdater(applicationContext)
+            val fetchResult = updater.fetchLatestRelease(repo)
+            prefs.setLastUpdateCheckMs(System.currentTimeMillis())
 
-        val release = fetchResult.getOrNull() ?: return Result.success()
-        if (!updater.isReleaseNewer(release)) return Result.success()
+            val release = fetchResult.getOrNull() ?: return@runCatching Result.success()
+            if (!updater.isReleaseNewer(release)) return@runCatching Result.success()
 
-        if (release.tagName != settings.dismissedUpdateTag &&
-            release.tagName != settings.lastNotifiedUpdateTag
-        ) {
-            UpdateNotificationManager.showUpdateAvailableNotification(applicationContext, release)
-            prefs.setLastNotifiedUpdateTag(release.tagName)
+            if (release.tagName != settings.dismissedUpdateTag &&
+                release.tagName != settings.lastNotifiedUpdateTag
+            ) {
+                UpdateNotificationManager.showUpdateAvailableNotification(applicationContext, release)
+                prefs.setLastNotifiedUpdateTag(release.tagName)
+            }
+            Result.success()
+        }.getOrElse { err ->
+            CrashDiagnostics.recordNonFatal(applicationContext, "UpdateCheckWorker", err)
+            Result.success()
         }
-        return Result.success()
     }
 
     companion object {

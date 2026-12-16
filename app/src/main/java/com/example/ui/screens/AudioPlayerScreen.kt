@@ -56,6 +56,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -97,6 +98,8 @@ fun AudioPlayerScreen(
     var showSleepSheet by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showSpeedSheet by remember { mutableStateOf(false) }
+    var isSeeking by remember { mutableStateOf(false) }
+    var scrubPositionMs by remember { mutableLongStateOf(0L) }
 
     BackHandler { onCollapse() }
 
@@ -238,11 +241,23 @@ fun AudioPlayerScreen(
 
             Spacer(Modifier.height(18.dp))
 
-            // Seekbar
+            // Seekbar (clamped with scrub commit to prevent out-of-range crashes and seek spam)
+            val safeDurationMs = uiState.durationMs.coerceAtLeast(1L)
+            val displayedPosMs = (if (isSeeking) scrubPositionMs else uiState.positionMs)
+                .coerceIn(0L, safeDurationMs)
             Slider(
-                value = uiState.positionMs.toFloat(),
-                onValueChange = { controller.seekTo(it.toLong()) },
-                valueRange = 0f..uiState.durationMs.coerceAtLeast(1L).toFloat(),
+                value = displayedPosMs.toFloat(),
+                onValueChange = {
+                    isSeeking = true
+                    scrubPositionMs = it.toLong().coerceIn(0L, safeDurationMs)
+                },
+                onValueChangeFinished = {
+                    if (isSeeking) {
+                        controller.seekTo(scrubPositionMs)
+                        isSeeking = false
+                    }
+                },
+                valueRange = 0f..safeDurationMs.toFloat(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("audio_seek_slider")
@@ -251,7 +266,7 @@ fun AudioPlayerScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(FormatUtils.formatDuration(uiState.positionMs), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(FormatUtils.formatDuration(displayedPosMs), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(FormatUtils.formatDuration(uiState.durationMs), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
@@ -497,8 +512,11 @@ fun EqualizerBottomSheet(
 
             HorizontalDivider()
 
+            val safeMinMb = eq.minLevelMb.toFloat()
+            val safeMaxMb = eq.maxLevelMb.coerceAtLeast(eq.minLevelMb + 1).toFloat()
             eq.bands.forEach { band ->
-                val db = band.levelMb / 100f
+                val clampedBandLevel = band.levelMb.toFloat().coerceIn(safeMinMb, safeMaxMb)
+                val db = clampedBandLevel / 100f
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -509,13 +527,13 @@ fun EqualizerBottomSheet(
                         modifier = Modifier.width(62.dp)
                     )
                     Slider(
-                        value = band.levelMb.toFloat(),
+                        value = clampedBandLevel,
                         onValueChange = {
                             if (!eq.enabled) audioEffects.setEnabled(true)
                             audioEffects.setBandLevel(band.index, it.toInt())
                         },
                         onValueChangeFinished = onPersist,
-                        valueRange = eq.minLevelMb.toFloat()..eq.maxLevelMb.toFloat(),
+                        valueRange = safeMinMb..safeMaxMb,
                         modifier = Modifier.weight(1f)
                     )
                     Text(

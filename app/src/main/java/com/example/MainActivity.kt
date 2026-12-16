@@ -1,9 +1,13 @@
 package com.example
 
+import android.app.PictureInPictureParams
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -11,6 +15,7 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.example.data.model.MediaType
 import com.example.ui.AuraPlayApp
 import com.example.updater.UpdateNotificationManager
 import com.example.viewmodel.AuraViewModel
@@ -43,6 +48,36 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingIntent(intent)
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        val state = viewModel.playbackController.uiState.value
+        val shouldAutoPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) &&
+            state.isPlaying &&
+            state.currentItem?.mediaType == MediaType.VIDEO &&
+            !state.isBackgroundAudioMode &&
+            !isInPipMode
+
+        if (shouldAutoPip) {
+            val w = state.videoWidth.takeIf { it > 0 } ?: 16
+            val h = state.videoHeight.takeIf { it > 0 } ?: 9
+            val clampedRatio = (w.toFloat() / h.toFloat()).coerceIn(0.45f, 2.35f)
+            val rational = Rational((clampedRatio * 100).toInt(), 100)
+            runCatching {
+                enterPictureInPictureMode(
+                    PictureInPictureParams.Builder()
+                        .setAspectRatio(rational)
+                        .build()
+                )
+            }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        viewModel.playbackController.onAppBackgrounded(isInPipMode = isInPipMode)
     }
 
     override fun onPictureInPictureModeChanged(
