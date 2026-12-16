@@ -20,7 +20,6 @@ import com.example.ui.components.CompactFolderRow
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.theme.AuraPlayTheme
 import com.example.util.FolderIconResolver
-import com.example.util.FolderIconResolver.FolderCategory
 import com.example.viewmodel.AuraViewModel
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -49,124 +48,76 @@ class FolderIconResolverTest {
     }
 
     @Test
-    fun resolvesAll17CategoriesAndAliasesWithCaseInsensitivityAndPriority() {
-        // Exact & case-insensitive matches for all 17 categories
-        assertEquals(R.drawable.img_folder_camera_3d, FolderIconResolver.resolveFolderIconRes("Camera"))
-        assertEquals(R.drawable.img_folder_camera_3d, FolderIconResolver.resolveFolderIconRes("dcim"))
-        assertEquals(R.drawable.img_folder_camera_3d, FolderIconResolver.resolveFolderIconRes("OpenCamera"))
-
-        assertEquals(R.drawable.img_folder_download_3d, FolderIconResolver.resolveFolderIconRes("Download"))
-        assertEquals(R.drawable.img_folder_download_3d, FolderIconResolver.resolveFolderIconRes("DOWNLOADS"))
-
-        assertEquals(R.drawable.img_folder_facebook_3d, FolderIconResolver.resolveFolderIconRes("Facebook"))
-        assertEquals(R.drawable.img_folder_facebook_3d, FolderIconResolver.resolveFolderIconRes("FB"))
-        assertEquals(R.drawable.img_folder_facebook_3d, FolderIconResolver.resolveFolderIconRes("Messenger"))
-
-        assertEquals(R.drawable.img_folder_instagram_3d, FolderIconResolver.resolveFolderIconRes("Instagram"))
-        assertEquals(R.drawable.img_folder_instagram_3d, FolderIconResolver.resolveFolderIconRes("insta"))
-        assertEquals(R.drawable.img_folder_instagram_3d, FolderIconResolver.resolveFolderIconRes("Reels"))
-
-        assertEquals(R.drawable.img_folder_movies_3d, FolderIconResolver.resolveFolderIconRes("Movies"))
-        assertEquals(R.drawable.img_folder_movies_3d, FolderIconResolver.resolveFolderIconRes("Cinema Clips"))
-
-        assertEquals(R.drawable.img_folder_screenshots_3d, FolderIconResolver.resolveFolderIconRes("Screenshots"))
-        assertEquals(R.drawable.img_folder_screenshots_3d, FolderIconResolver.resolveFolderIconRes("Screen Shot"))
-
-        assertEquals(R.drawable.img_folder_snaptube_audio_3d, FolderIconResolver.resolveFolderIconRes("SnapTube Audio"))
-        assertEquals(R.drawable.img_folder_snaptube_audio_3d, FolderIconResolver.resolveFolderIconRes("snaptube_music"))
-        assertEquals(
-            R.drawable.img_folder_snaptube_audio_3d,
-            FolderIconResolver.resolveFolderIconRes("SnapTube", primaryMediaType = MediaType.AUDIO)
+    fun allFoldersResolveToUnifiedSkyBlue3dIconAsset() {
+        val folderNames = listOf(
+            "Camera",
+            "Download",
+            "Facebook",
+            "Instagram",
+            "Movies",
+            "Screenshots",
+            "SnapTube Audio",
+            "SnapTube Video",
+            "WhatsApp",
+            "WhatsApp Video",
+            "Telegram",
+            "Bluetooth",
+            "Documents",
+            "Screen Recordings",
+            "Family Vacation"
         )
-
-        assertEquals(R.drawable.img_folder_snaptube_video_3d, FolderIconResolver.resolveFolderIconRes("SnapTube Video"))
-        assertEquals(R.drawable.img_folder_snaptube_video_3d, FolderIconResolver.resolveFolderIconRes("snaptube"))
-
-        assertEquals(R.drawable.img_folder_whatsapp_3d, FolderIconResolver.resolveFolderIconRes("WhatsApp"))
-        assertEquals(R.drawable.img_folder_whatsapp_3d, FolderIconResolver.resolveFolderIconRes("WA Status"))
-
-        assertEquals(R.drawable.img_folder_music_3d, FolderIconResolver.resolveFolderIconRes("Music"))
-        assertEquals(R.drawable.img_folder_music_3d, FolderIconResolver.resolveFolderIconRes("Podcasts"))
-
-        assertEquals(R.drawable.img_folder_whatsapp_video_3d, FolderIconResolver.resolveFolderIconRes("WhatsApp Video"))
-        assertEquals(R.drawable.img_folder_whatsapp_video_3d, FolderIconResolver.resolveFolderIconRes("wa_videos"))
-
-        assertEquals(R.drawable.img_folder_whatsapp_audio_3d, FolderIconResolver.resolveFolderIconRes("WhatsApp Audio"))
-        assertEquals(R.drawable.img_folder_whatsapp_audio_3d, FolderIconResolver.resolveFolderIconRes("WhatsApp Voice Notes"))
-
-        assertEquals(R.drawable.img_folder_screen_recordings_3d, FolderIconResolver.resolveFolderIconRes("Screen Recordings"))
-        assertEquals(R.drawable.img_folder_screen_recordings_3d, FolderIconResolver.resolveFolderIconRes("ScreenRecorder"))
-
-        assertEquals(R.drawable.img_folder_bluetooth_3d, FolderIconResolver.resolveFolderIconRes("Bluetooth"))
-        assertEquals(R.drawable.img_folder_bluetooth_3d, FolderIconResolver.resolveFolderIconRes("BT"))
-
-        assertEquals(R.drawable.img_folder_telegram_3d, FolderIconResolver.resolveFolderIconRes("Telegram"))
-        assertEquals(R.drawable.img_folder_telegram_3d, FolderIconResolver.resolveFolderIconRes("Telegram Video"))
-        assertEquals(R.drawable.img_folder_telegram_3d, FolderIconResolver.resolveFolderIconRes("TG"))
-
-        assertEquals(R.drawable.img_folder_documents_3d, FolderIconResolver.resolveFolderIconRes("Documents"))
-        assertEquals(R.drawable.img_folder_documents_3d, FolderIconResolver.resolveFolderIconRes("Docs"))
-
-        // Unknown / custom folders fall back to golden yellow 3D default folder even if under Movies/
-        assertEquals(
-            R.drawable.img_folder_default_3d,
-            FolderIconResolver.resolveFolderIconRes("Trip 2025", folderPath = "Movies/Trip 2025/")
-        )
-        assertEquals(R.drawable.img_folder_default_3d, FolderIconResolver.resolveFolderIconRes("My Custom Clips"))
-
-        // Generic subfolders inherit parent app context from folderPath
-        assertEquals(
-            R.drawable.img_folder_whatsapp_video_3d,
-            FolderIconResolver.resolveFolderIconRes("Sent", folderPath = "WhatsApp/Media/WhatsApp Video/Sent/")
-        )
-
-        // All 17 enum drawables are distinct
-        assertEquals(17, FolderCategory.entries.map { it.iconRes }.toSet().size)
-    }
-
-    @Test
-    fun all17Folder3dDrawablesExistAndDecodeWith512PxAndTransparency() {
-        val context = ApplicationProvider.getApplicationContext<AuraPlayApplication>()
-        FolderCategory.entries.forEach { category ->
-            val bytes = context.resources.openRawResource(category.iconRes).use { it.readBytes() }
-            assertTrue("Empty resource for ${category.key}", bytes.size > 32)
-            // Verify RIFF WEBP container and 512x512 dimensions (VP8X canvas or VP8L lossless header)
-            val riff = String(bytes, 0, 4, Charsets.US_ASCII)
-            val webp = String(bytes, 8, 4, Charsets.US_ASCII)
-            val chunk = String(bytes, 12, 4, Charsets.US_ASCII)
-            assertEquals("Expected RIFF header for ${category.key}", "RIFF", riff)
-            assertEquals("Expected WEBP signature for ${category.key}", "WEBP", webp)
-            val (width, height, hasAlpha) = when (chunk) {
-                "VP8X" -> {
-                    val flags = bytes[20].toInt() and 0xFF
-                    val w = 1 + ((bytes[24].toInt() and 0xFF) or ((bytes[25].toInt() and 0xFF) shl 8) or ((bytes[26].toInt() and 0xFF) shl 16))
-                    val h = 1 + ((bytes[27].toInt() and 0xFF) or ((bytes[28].toInt() and 0xFF) shl 8) or ((bytes[29].toInt() and 0xFF) shl 16))
-                    Triple(w, h, (flags and 0x10) != 0)
-                }
-                "VP8L" -> {
-                    val b0 = bytes[21].toInt() and 0xFF
-                    val b1 = bytes[22].toInt() and 0xFF
-                    val b2 = bytes[23].toInt() and 0xFF
-                    val b3 = bytes[24].toInt() and 0xFF
-                    val bits = b0 or (b1 shl 8) or (b2 shl 16) or (b3 shl 24)
-                    val w = (bits and 0x3FFF) + 1
-                    val h = ((bits ushr 14) and 0x3FFF) + 1
-                    val alpha = ((bits ushr 28) and 0x1) != 0
-                    Triple(w, h, alpha)
-                }
-                else -> error("Unexpected WebP chunk '$chunk' for ${category.key}")
-            }
-            assertEquals("Expected 512px width for ${category.key}", 512, width)
-            assertEquals("Expected 512px height for ${category.key}", 512, height)
-            assertTrue("Expected alpha transparency for ${category.key}", hasAlpha)
-
-            val bitmap = BitmapFactory.decodeResource(context.resources, category.iconRes)
-            assertNotNull("Failed to decode ${category.key}", bitmap)
+        folderNames.forEach { name ->
+            assertEquals(
+                "Expected unified sky-blue 3D folder icon for $name",
+                R.drawable.img_folder_sky_blue_3d,
+                FolderIconResolver.resolveFolderIconRes(name)
+            )
         }
+        assertEquals(R.drawable.img_folder_sky_blue_3d, FolderIconResolver.DEFAULT_SKY_BLUE_ICON_RES)
     }
 
     @Test
-    fun compactFolderRow_andFoldersTab_render3dFolderIconsWithoutBreakingCountsOrTextFilterBar() {
+    fun skyBlue3dFolderDrawableExistsAs512PxTransparentWebpAndDecodesCleanly() {
+        val context = ApplicationProvider.getApplicationContext<AuraPlayApplication>()
+        val bytes = context.resources.openRawResource(R.drawable.img_folder_sky_blue_3d).use { it.readBytes() }
+        assertTrue("Empty sky-blue folder asset", bytes.size > 32)
+        assertTrue("Expected compact optimized asset size < 100 KB, got ${bytes.size}", bytes.size < 100_000)
+
+        val riff = String(bytes, 0, 4, Charsets.US_ASCII)
+        val webp = String(bytes, 8, 4, Charsets.US_ASCII)
+        val chunk = String(bytes, 12, 4, Charsets.US_ASCII)
+        assertEquals("RIFF", riff)
+        assertEquals("WEBP", webp)
+        val (width, height, hasAlpha) = when (chunk) {
+            "VP8X" -> {
+                val flags = bytes[20].toInt() and 0xFF
+                val w = 1 + ((bytes[24].toInt() and 0xFF) or ((bytes[25].toInt() and 0xFF) shl 8) or ((bytes[26].toInt() and 0xFF) shl 16))
+                val h = 1 + ((bytes[27].toInt() and 0xFF) or ((bytes[28].toInt() and 0xFF) shl 8) or ((bytes[29].toInt() and 0xFF) shl 16))
+                Triple(w, h, (flags and 0x10) != 0)
+            }
+            "VP8L" -> {
+                val b0 = bytes[21].toInt() and 0xFF
+                val b1 = bytes[22].toInt() and 0xFF
+                val b2 = bytes[23].toInt() and 0xFF
+                val b3 = bytes[24].toInt() and 0xFF
+                val bits = b0 or (b1 shl 8) or (b2 shl 16) or (b3 shl 24)
+                val w = (bits and 0x3FFF) + 1
+                val h = ((bits ushr 14) and 0x3FFF) + 1
+                val alpha = ((bits ushr 28) and 0x1) != 0
+                Triple(w, h, alpha)
+            }
+            else -> error("Unexpected WebP chunk '$chunk'")
+        }
+        assertEquals(512, width)
+        assertEquals(512, height)
+        assertTrue("Expected alpha transparency", hasAlpha)
+
+        val bitmap = BitmapFactory.decodeResource(context.resources, R.drawable.img_folder_sky_blue_3d)
+        assertNotNull(bitmap)
+    }
+
+    @Test
+    fun compactFolderRow_andFoldersTab_renderSkyBlueFolderIconsAndKeepVideoOnlyCounts() {
         val app = ApplicationProvider.getApplicationContext<AuraPlayApplication>()
         val viewModel = AuraViewModel(app).also { createdViewModel = it }
 

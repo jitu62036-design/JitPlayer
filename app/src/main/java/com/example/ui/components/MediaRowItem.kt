@@ -223,11 +223,8 @@ fun CompactFolderRow(
             .padding(horizontal = 16.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        val iconRes = remember(folder.name, folder.path, folder.items) {
-            FolderIconResolver.resolveFolderIconRes(folder)
-        }
         Image(
-            painter = painterResource(id = iconRes),
+            painter = painterResource(id = FolderIconResolver.resolveFolderIconRes(folder)),
             contentDescription = "${folder.name} folder",
             contentScale = ContentScale.Fit,
             modifier = Modifier

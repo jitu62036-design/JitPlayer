@@ -769,7 +769,7 @@ fun LibraryScreen(
                         if (filteredFolders.isEmpty()) {
                             EmptyTabState(
                                 icon = Icons.Rounded.FolderOpen,
-                                iconDrawableRes = R.drawable.img_folder_default_3d,
+                                iconDrawableRes = R.drawable.img_folder_sky_blue_3d,
                                 title = stringResource(R.string.empty_folders_title),
                                 desc = if (hasMediaPermission) {
                                     stringResource(R.string.empty_folders_granted_desc)
