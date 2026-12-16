@@ -138,9 +138,27 @@ class PlaybackStabilityTest {
 
     @Test
     fun appVersionAndPackageIdentityRemainConsistent() {
-        assertEquals(7, BuildConfig.VERSION_CODE)
-        assertEquals("1.6", BuildConfig.VERSION_NAME)
+        assertEquals(8, BuildConfig.VERSION_CODE)
+        assertEquals("1.7", BuildConfig.VERSION_NAME)
         assertEquals("com.aistudio.auraplay.vqkrmx", BuildConfig.APPLICATION_ID)
+    }
+
+    @Test
+    fun longPressRewindAndForwardBoundaryMathStaySafe() {
+        assertEquals(2.0f, PlaybackController.HOLD_SPEED_MULTIPLIER, 0.001f)
+
+        // Continuous 2x rewind subtracts 2x elapsed time and clamps cleanly at 0ms
+        assertEquals(8_000L, PlaybackController.computeContinuousRewindPositionMs(10_000L, 1_000L))
+        assertEquals(0L, PlaybackController.computeContinuousRewindPositionMs(300L, 500L))
+        assertEquals(0L, PlaybackController.computeContinuousRewindPositionMs(0L, 250L))
+
+        // Forward 2x pauses safely just before EOF without hitting STATE_ENDED / skipping track
+        assertFalse(PlaybackController.shouldHoldPauseAtEnd(58_000L, 60_000L))
+        assertTrue(PlaybackController.shouldHoldPauseAtEnd(59_700L, 60_000L))
+        assertFalse(PlaybackController.shouldHoldPauseAtEnd(500L, 800L))
+
+        val clamped = PlaybackController.clampForwardHoldPositionMs(60_500L, 60_000L)
+        assertTrue("Expected safe clamped position < duration, got $clamped", clamped in 59_000L until 60_000L)
     }
 
     private fun formatSrtTime(ms: Long): String {

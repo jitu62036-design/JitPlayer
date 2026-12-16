@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.os.Build
+import android.os.SystemClock
 import android.util.Rational
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -16,13 +17,19 @@ import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -93,7 +100,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
@@ -122,6 +132,7 @@ import com.example.data.model.DecoderMode
 import com.example.data.model.MediaItemModel
 import com.example.data.model.SubtitleStyleConfig
 import com.example.data.model.SubtitleTrackInfo
+import com.example.player.HoldGestureMode
 import com.example.player.PlaybackController
 import com.example.ui.components.rememberVideoThumbnailAccentColor
 import com.example.util.FormatUtils
@@ -138,7 +149,9 @@ private enum class ActiveGestureMode {
     BRIGHTNESS,
     VOLUME,
     SEEK,
-    ZOOM
+    ZOOM,
+    LONG_PRESS_REWIND,
+    LONG_PRESS_FORWARD
 }
 
 private data class VideoPlayerUiSnapshot(
@@ -157,7 +170,8 @@ private data class VideoPlayerUiSnapshot(
     val subtitleStyle: SubtitleStyleConfig = SubtitleStyleConfig(),
     val videoWidth: Int = 0,
     val videoHeight: Int = 0,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val holdGestureMode: HoldGestureMode = HoldGestureMode.NONE
 )
 
 @OptIn(UnstableApi::class)
@@ -188,7 +202,8 @@ fun VideoPlayerScreen(
             subtitleStyle = state.subtitleStyle,
             videoWidth = state.videoWidth,
             videoHeight = state.videoHeight,
-            errorMessage = state.errorMessage
+            errorMessage = state.errorMessage,
+            holdGestureMode = state.holdGestureMode
         )
     }
     val uiState by remember(controller) {
@@ -210,7 +225,8 @@ fun VideoPlayerScreen(
                     subtitleStyle = state.subtitleStyle,
                     videoWidth = state.videoWidth,
                     videoHeight = state.videoHeight,
-                    errorMessage = state.errorMessage
+                    errorMessage = state.errorMessage,
+                    holdGestureMode = state.holdGestureMode
                 )
             }
             .distinctUntilChanged()
@@ -323,6 +339,18 @@ fun VideoPlayerScreen(
         }
     }
 
+    LaunchedEffect(isLocked, isInPipMode) {
+        if (isLocked || isInPipMode) {
+            controller.stopTemporaryHoldGesture()
+        }
+    }
+
+    DisposableEffect(controller) {
+        onDispose {
+            controller.stopTemporaryHoldGesture()
+        }
+    }
+
     BackHandler {
         if (isLocked) {
             showUnlockPill = true
@@ -392,130 +420,197 @@ fun VideoPlayerScreen(
             }
         )
 
-        // Gesture Interceptor Layer (Tap, Double-Tap, Brightness, Volume, Horizontal Seek, Pinch Zoom)
+        // Gesture Interceptor Layer (Long-Press 2x Rewind/Forward, Tap, Double-Tap, Brightness, Volume, Seek, Pinch Zoom)
         if (!isInPipMode) {
+            var wasHoldActiveForTap by remember { mutableStateOf(false) }
+            val currentIsLocked by rememberUpdatedState(isLocked)
+            val currentContainerSize by rememberUpdatedState(containerSize)
+            val currentController by rememberUpdatedState(controller)
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(isLocked, containerSize) {
-                        detectTapGestures(
-                            onTap = {
-                                if (isLocked) {
-                                    showUnlockPill = !showUnlockPill
-                                } else {
-                                    controlsVisible = !controlsVisible
-                                }
-                            },
-                            onDoubleTap = { offset ->
-                                if (isLocked) return@detectTapGestures
-                                val halfW = containerSize.width / 2f
-                                if (offset.x < halfW) {
-                                    controller.seekBy(-10_000L)
-                                    skipFeedbackText = "-10s"
-                                } else {
-                                    controller.seekBy(10_000L)
-                                    skipFeedbackText = "+10s"
-                                }
-                            }
-                        )
-                    }
-                    .pointerInput(isLocked, containerSize, uiState.durationMs) {
+                    .pointerInput(isLocked) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = true)
-                            if (isLocked) return@awaitEachGesture
+                            if (currentIsLocked) return@awaitEachGesture
 
                             val startX = down.position.x
                             val startY = down.position.y
                             var mode = ActiveGestureMode.NONE
                             val startBrightness = brightnessLevel
                             val startVol = (audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC)?.toFloat() ?: 7f) / maxVolume
-                            val snapshot = controller.uiState.value
+                            val snapshot = currentController.uiState.value
                             val startPosMs = snapshot.positionMs
                             val durMs = SeekBarMath.resolveEffectiveDurationMs(
                                 playerDurationMs = 0L,
                                 stateDurationMs = snapshot.durationMs,
                                 itemDurationMs = snapshot.currentItem?.durationMs ?: 0L
                             )
+                            val holdTimeoutMs = viewConfiguration.longPressTimeoutMillis.coerceAtLeast(350L)
+                            val downWaitStartMs = SystemClock.uptimeMillis()
+                            val swipeSlopPx = viewConfiguration.touchSlop.coerceAtLeast(28f)
 
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val activePointers = event.changes.filter { it.pressed }
-                                if (activePointers.isEmpty()) break
-
-                                // Pinch to zoom when 2+ fingers down
-                                if (activePointers.size >= 2) {
-                                    val zoomChange = event.calculateZoom()
-                                    if (abs(zoomChange - 1f) > 0.01f) {
-                                        mode = ActiveGestureMode.ZOOM
-                                        activeGesture = ActiveGestureMode.ZOOM
-                                        zoomScale = (zoomScale * zoomChange).coerceIn(1f, 4f)
-                                        event.changes.forEach { it.consume() }
-                                    }
-                                    continue
-                                }
-
-                                val change = activePointers.first()
-                                val dx = change.position.x - startX
-                                val dy = change.position.y - startY
-
-                                if (mode == ActiveGestureMode.NONE) {
-                                    if (abs(dx) > 28f || abs(dy) > 28f) {
-                                        mode = if (abs(dx) > abs(dy)) {
-                                            ActiveGestureMode.SEEK
-                                        } else if (startX < containerSize.width / 2f) {
-                                            ActiveGestureMode.BRIGHTNESS
-                                        } else {
-                                            ActiveGestureMode.VOLUME
+                            try {
+                                while (true) {
+                                    val event = if (mode == ActiveGestureMode.NONE) {
+                                        val elapsedWaitMs = (SystemClock.uptimeMillis() - downWaitStartMs).coerceAtLeast(0L)
+                                        val remainingMs = (holdTimeoutMs - elapsedWaitMs).coerceAtLeast(1L)
+                                        val timedEvent = withTimeoutOrNull(remainingMs) {
+                                            awaitPointerEvent()
                                         }
-                                        activeGesture = mode
-                                    }
-                                }
-
-                                when (mode) {
-                                    ActiveGestureMode.BRIGHTNESS -> {
-                                        val h = containerSize.height.coerceAtLeast(1).toFloat()
-                                        val nextB = (startBrightness - (dy / (h * 0.65f))).coerceIn(0.02f, 1f)
-                                        brightnessLevel = nextB
-                                        activity?.window?.let { w ->
-                                            val lp = w.attributes
-                                            lp.screenBrightness = nextB
-                                            w.attributes = lp
+                                        if (timedEvent == null) {
+                                            if (!currentIsLocked) {
+                                                val halfW = currentContainerSize.width / 2f
+                                                val nextHold = if (startX < halfW) {
+                                                    ActiveGestureMode.LONG_PRESS_REWIND
+                                                } else {
+                                                    ActiveGestureMode.LONG_PRESS_FORWARD
+                                                }
+                                                mode = nextHold
+                                                activeGesture = nextHold
+                                                wasHoldActiveForTap = true
+                                                currentController.startTemporaryHoldGesture(
+                                                    if (nextHold == ActiveGestureMode.LONG_PRESS_REWIND) {
+                                                        HoldGestureMode.REWIND_2X
+                                                    } else {
+                                                        HoldGestureMode.FORWARD_2X
+                                                    }
+                                                )
+                                            }
+                                            continue
                                         }
+                                        timedEvent
+                                    } else {
+                                        awaitPointerEvent()
+                                    }
+
+                                    val activePointers = event.changes.filter { it.pressed }
+                                    if (activePointers.isEmpty()) {
+                                        if (mode != ActiveGestureMode.NONE) {
+                                            event.changes.forEach { it.consume() }
+                                        }
+                                        break
+                                    }
+
+                                    // Pinch to zoom when 2+ fingers down
+                                    if (activePointers.size >= 2) {
+                                        if (mode == ActiveGestureMode.LONG_PRESS_REWIND || mode == ActiveGestureMode.LONG_PRESS_FORWARD) {
+                                            currentController.stopTemporaryHoldGesture()
+                                        }
+                                        val zoomChange = event.calculateZoom()
+                                        if (abs(zoomChange - 1f) > 0.01f || mode == ActiveGestureMode.ZOOM) {
+                                            mode = ActiveGestureMode.ZOOM
+                                            activeGesture = ActiveGestureMode.ZOOM
+                                            zoomScale = (zoomScale * zoomChange).coerceIn(1f, 4f)
+                                            event.changes.forEach { it.consume() }
+                                        }
+                                        continue
+                                    }
+
+                                    val change = activePointers.first()
+                                    val dx = change.position.x - startX
+                                    val dy = change.position.y - startY
+
+                                    if (mode == ActiveGestureMode.LONG_PRESS_REWIND || mode == ActiveGestureMode.LONG_PRESS_FORWARD) {
+                                        // Consume pointer movement while long-press is held so tiny finger jitter
+                                        // does not hijack the hold gesture into brightness/volume/seek.
                                         change.consume()
+                                        continue
                                     }
 
-                                    ActiveGestureMode.VOLUME -> {
-                                        val h = containerSize.height.coerceAtLeast(1).toFloat()
-                                        val nextV = (startVol - (dy / (h * 0.65f))).coerceIn(0f, 1f)
-                                        volumeFraction = nextV
-                                        val targetInt = (nextV * maxVolume).toInt().coerceIn(0, maxVolume)
-                                        runCatching {
-                                            audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, targetInt, 0)
+                                    if (mode == ActiveGestureMode.NONE) {
+                                        if (abs(dx) > swipeSlopPx || abs(dy) > swipeSlopPx) {
+                                            mode = if (abs(dx) > abs(dy)) {
+                                                ActiveGestureMode.SEEK
+                                            } else if (startX < currentContainerSize.width / 2f) {
+                                                ActiveGestureMode.BRIGHTNESS
+                                            } else {
+                                                ActiveGestureMode.VOLUME
+                                            }
+                                            activeGesture = mode
                                         }
-                                        change.consume()
                                     }
 
-                                    ActiveGestureMode.SEEK -> {
-                                        val w = containerSize.width.coerceAtLeast(1).toFloat()
-                                        val delta = ((dx / w) * 90_000L).toLong()
-                                        seekDeltaMs = delta
-                                        seekPreviewPositionMs = if (durMs > 0L) {
-                                            SeekBarMath.clampSeekTargetMs(startPosMs + delta, durMs)
-                                        } else {
-                                            (startPosMs + delta).coerceAtLeast(0L)
+                                    when (mode) {
+                                        ActiveGestureMode.BRIGHTNESS -> {
+                                            val h = currentContainerSize.height.coerceAtLeast(1).toFloat()
+                                            val nextB = (startBrightness - (dy / (h * 0.65f))).coerceIn(0.02f, 1f)
+                                            brightnessLevel = nextB
+                                            activity?.window?.let { w ->
+                                                val lp = w.attributes
+                                                lp.screenBrightness = nextB
+                                                w.attributes = lp
+                                            }
+                                            change.consume()
                                         }
-                                        change.consume()
-                                    }
 
-                                    else -> Unit
+                                        ActiveGestureMode.VOLUME -> {
+                                            val h = currentContainerSize.height.coerceAtLeast(1).toFloat()
+                                            val nextV = (startVol - (dy / (h * 0.65f))).coerceIn(0f, 1f)
+                                            volumeFraction = nextV
+                                            val targetInt = (nextV * maxVolume).toInt().coerceIn(0, maxVolume)
+                                            runCatching {
+                                                audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, targetInt, 0)
+                                            }
+                                            change.consume()
+                                        }
+
+                                        ActiveGestureMode.SEEK -> {
+                                            val w = currentContainerSize.width.coerceAtLeast(1).toFloat()
+                                            val delta = ((dx / w) * 90_000L).toLong()
+                                            seekDeltaMs = delta
+                                            seekPreviewPositionMs = if (durMs > 0L) {
+                                                SeekBarMath.clampSeekTargetMs(startPosMs + delta, durMs)
+                                            } else {
+                                                (startPosMs + delta).coerceAtLeast(0L)
+                                            }
+                                            change.consume()
+                                        }
+
+                                        else -> Unit
+                                    }
                                 }
+                            } finally {
+                                if (mode == ActiveGestureMode.LONG_PRESS_REWIND || mode == ActiveGestureMode.LONG_PRESS_FORWARD) {
+                                    currentController.stopTemporaryHoldGesture()
+                                }
+                                if (mode == ActiveGestureMode.SEEK) {
+                                    currentController.seekTo(seekPreviewPositionMs)
+                                }
+                                activeGesture = ActiveGestureMode.NONE
                             }
-
-                            if (mode == ActiveGestureMode.SEEK) {
-                                controller.seekTo(seekPreviewPositionMs)
-                            }
-                            activeGesture = ActiveGestureMode.NONE
                         }
+                    }
+                    .pointerInput(isLocked) {
+                        detectTapGestures(
+                            onPress = {
+                                wasHoldActiveForTap = false
+                            },
+                            onTap = {
+                                if (wasHoldActiveForTap || activeGesture != ActiveGestureMode.NONE) {
+                                    return@detectTapGestures
+                                }
+                                if (currentIsLocked) {
+                                    showUnlockPill = !showUnlockPill
+                                } else {
+                                    controlsVisible = !controlsVisible
+                                }
+                            },
+                            onDoubleTap = { offset ->
+                                if (currentIsLocked || wasHoldActiveForTap || activeGesture != ActiveGestureMode.NONE) {
+                                    return@detectTapGestures
+                                }
+                                val halfW = currentContainerSize.width / 2f
+                                if (offset.x < halfW) {
+                                    currentController.seekBy(-10_000L)
+                                    skipFeedbackText = "-10s"
+                                } else {
+                                    currentController.seekBy(10_000L)
+                                    skipFeedbackText = "+10s"
+                                }
+                            }
+                        )
                     }
             )
         }
@@ -641,7 +736,28 @@ fun VideoPlayerScreen(
                     }
                 }
 
-                ActiveGestureMode.NONE -> Unit
+                ActiveGestureMode.NONE,
+                ActiveGestureMode.LONG_PRESS_REWIND,
+                ActiveGestureMode.LONG_PRESS_FORWARD -> Unit
+            }
+
+            // Long-Press 2x Rewind / Forward Visual Feedback (hides immediately upon release)
+            val holdMode = uiState.holdGestureMode
+            if (holdMode != HoldGestureMode.NONE && !isLocked) {
+                HoldSpeedIndicatorHud(
+                    mode = holdMode,
+                    accentColor = videoAccentColor,
+                    modifier = Modifier
+                        .align(
+                            if (holdMode == HoldGestureMode.REWIND_2X) {
+                                Alignment.CenterStart
+                            } else {
+                                Alignment.CenterEnd
+                            }
+                        )
+                        .safeDrawingPadding()
+                        .padding(horizontal = 24.dp)
+                )
             }
 
             // Double-Tap Skip Feedback Badge
@@ -1357,6 +1473,124 @@ private fun VideoMinimalSeekBar(
                 color = thumbColor,
                 radius = thumbRadius,
                 center = Offset(thumbX, centerY)
+            )
+        }
+    }
+}
+
+@Composable
+private fun HoldSpeedIndicatorHud(
+    mode: HoldGestureMode,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val isRewind = mode == HoldGestureMode.REWIND_2X
+    val infiniteTransition = rememberInfiniteTransition(label = "hold_speed_arrows")
+    val phase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 720, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "hold_speed_arrow_phase"
+    )
+
+    val label = if (isRewind) {
+        stringResource(R.string.hold_rewind_2x)
+    } else {
+        stringResource(R.string.hold_forward_2x)
+    }
+    val tag = if (isRewind) "hold_rewind_indicator" else "hold_forward_indicator"
+
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = Color.Black.copy(alpha = 0.54f),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.55f)),
+        modifier = modifier.testTag(tag)
+    ) {
+        Box(
+            modifier = Modifier
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            accentColor.copy(alpha = 0.22f),
+                            accentColor.copy(alpha = 0.10f)
+                        )
+                    )
+                )
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (isRewind) {
+                    AnimatedDirectionalChevrons(
+                        pointRight = false,
+                        phase = phase,
+                        accentColor = accentColor
+                    )
+                }
+                Text(
+                    text = label,
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (!isRewind) {
+                    AnimatedDirectionalChevrons(
+                        pointRight = true,
+                        phase = phase,
+                        accentColor = accentColor
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnimatedDirectionalChevrons(
+    pointRight: Boolean,
+    phase: Float,
+    accentColor: Color
+) {
+    val driftPx = with(LocalDensity.current) { 3.dp.toPx() }
+    Canvas(modifier = Modifier.size(width = 28.dp, height = 16.dp)) {
+        val chevronCount = 3
+        val strokeWidth = 2.2.dp.toPx()
+        val chevronWidth = size.width / (chevronCount + 0.5f)
+        val halfH = size.height * 0.34f
+        val centerY = size.height / 2f
+
+        for (index in 0 until chevronCount) {
+            // Sequential wave moving right for forward, left for rewind
+            val directionalIndex = if (pointRight) index else (chevronCount - 1 - index)
+            val offsetPhase = (phase - directionalIndex / chevronCount.toFloat() + 1f) % 1f
+            val alpha = (1f - offsetPhase).coerceIn(0.22f, 1f)
+            val motionOffset = if (pointRight) phase * driftPx else -phase * driftPx
+
+            val baseX = (index * chevronWidth) + (chevronWidth * 0.65f) + motionOffset
+            val path = Path().apply {
+                if (pointRight) {
+                    moveTo(baseX - chevronWidth * 0.32f, centerY - halfH)
+                    lineTo(baseX + chevronWidth * 0.28f, centerY)
+                    lineTo(baseX - chevronWidth * 0.32f, centerY + halfH)
+                } else {
+                    moveTo(baseX + chevronWidth * 0.32f, centerY - halfH)
+                    lineTo(baseX - chevronWidth * 0.28f, centerY)
+                    lineTo(baseX + chevronWidth * 0.32f, centerY + halfH)
+                }
+            }
+            drawPath(
+                path = path,
+                color = accentColor.copy(alpha = alpha),
+                style = Stroke(
+                    width = strokeWidth,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round
+                )
             )
         }
     }

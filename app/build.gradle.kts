@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.auraplay.vqkrmx"
     minSdk = 24
     targetSdk = 36
-    versionCode = 7
-    versionName = "1.6"
+    versionCode = 8
+    versionName = "1.7"
 
     val updateGithubOwner = "jitu62036-design"
     val updateGithubRepo = (System.getenv("GITHUB_REPOSITORY") ?: "jitu62036-design/JitPlayer")

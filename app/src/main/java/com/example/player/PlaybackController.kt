@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
@@ -91,8 +92,15 @@ data class PlaybackUiState(
     val sleepTimerRemainingSec: Int? = null,
     val sleepAfterCurrentTrack: Boolean = false,
     val errorMessage: String? = null,
-    val isBackgroundAudioMode: Boolean = false
+    val isBackgroundAudioMode: Boolean = false,
+    val holdGestureMode: HoldGestureMode = HoldGestureMode.NONE
 )
+
+enum class HoldGestureMode {
+    NONE,
+    REWIND_2X,
+    FORWARD_2X
+}
 
 @OptIn(UnstableApi::class)
 class PlaybackController(
@@ -137,6 +145,12 @@ class PlaybackController(
     // Stabilizes displayed position immediately after seekTo() until ExoPlayer converges
     private var pendingSeekTargetMs: Long? = null
     private var pendingSeekDeadlineMs: Long = 0L
+
+    // Temporary long-press 2x forward / continuous 2x rewind gesture state
+    private var activeHoldMode: HoldGestureMode = HoldGestureMode.NONE
+    private var holdGestureJob: Job? = null
+    private var holdOriginalSpeed: Float = 1.0f
+    private var holdOriginalPlayWhenReady: Boolean = false
 
     private val okHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -311,7 +325,7 @@ class PlaybackController(
                 refreshTracks()
             } else if (playbackState == Player.STATE_ENDED) {
                 persistCurrentPosition()
-                if (_uiState.value.sleepAfterCurrentTrack) {
+                if (activeHoldMode == HoldGestureMode.NONE && _uiState.value.sleepAfterCurrentTrack) {
                     _uiState.update { it.copy(sleepAfterCurrentTrack = false) }
                     exoPlayer?.pause()
                 }
@@ -334,6 +348,9 @@ class PlaybackController(
                     _uiState.update { it.copy(sleepAfterCurrentTrack = false) }
                 }
                 resetRecoveryCounters(nextModel.uri)
+                if (activeHoldMode != HoldGestureMode.NONE) {
+                    stopTemporaryHoldGesture()
+                }
                 pendingSeekTargetMs = null
                 externalCues = emptyList()
                 embeddedCueText = ""
@@ -454,6 +471,9 @@ class PlaybackController(
             } else 0L
 
             resetRecoveryCounters(item.uri)
+            if (activeHoldMode != HoldGestureMode.NONE) {
+                stopTemporaryHoldGesture()
+            }
             pendingSeekTargetMs = null
             externalCues = emptyList()
             embeddedCueText = ""
@@ -646,8 +666,190 @@ class PlaybackController(
 
     fun setPlaybackSpeed(speed: Float) {
         val clamped = speed.coerceIn(0.25f, 4.0f)
+        if (activeHoldMode != HoldGestureMode.NONE) {
+            holdOriginalSpeed = clamped
+            _uiState.update { it.copy(playbackSpeed = clamped) }
+            return
+        }
         runCatching { exoPlayer?.playbackParameters = PlaybackParameters(clamped) }
         _uiState.update { it.copy(playbackSpeed = clamped) }
+    }
+
+    /**
+     * Temporarily fast-forwards at 2x speed or continuously seeks backward at 2x rate while the
+     * user holds the right or left half of the video player. Restores previous speed and play/pause
+     * state via [stopTemporaryHoldGesture].
+     */
+    fun startTemporaryHoldGesture(mode: HoldGestureMode) {
+        if (mode == HoldGestureMode.NONE) {
+            stopTemporaryHoldGesture()
+            return
+        }
+        val player = exoPlayer ?: return
+
+        if (activeHoldMode == HoldGestureMode.NONE) {
+            holdOriginalSpeed = _uiState.value.playbackSpeed
+            holdOriginalPlayWhenReady = player.playWhenReady || player.isPlaying
+        }
+
+        holdGestureJob?.cancel()
+        holdGestureJob = null
+        activeHoldMode = mode
+        _uiState.update { it.copy(holdGestureMode = mode) }
+
+        val stateSnapshot = _uiState.value
+        val effectiveDur = SeekBarMath.resolveEffectiveDurationMs(
+            playerDurationMs = player.duration,
+            stateDurationMs = stateSnapshot.durationMs,
+            itemDurationMs = stateSnapshot.currentItem?.durationMs ?: 0L
+        )
+
+        when (mode) {
+            HoldGestureMode.FORWARD_2X -> {
+                val currentPos = (pendingSeekTargetMs ?: player.currentPosition).coerceAtLeast(0L)
+                if (shouldHoldPauseAtEnd(currentPos, effectiveDur) || player.playbackState == Player.STATE_ENDED) {
+                    val safeEnd = clampForwardHoldPositionMs(currentPos, effectiveDur)
+                    pendingSeekTargetMs = safeEnd
+                    pendingSeekDeadlineMs = System.currentTimeMillis() + 1_200L
+                    runCatching {
+                        player.playWhenReady = false
+                        player.seekTo(safeEnd)
+                    }
+                    _uiState.update { it.copy(positionMs = safeEnd) }
+                    updateRenderedSubtitle(safeEnd)
+                    return
+                }
+
+                runCatching {
+                    player.playbackParameters = PlaybackParameters(HOLD_SPEED_MULTIPLIER)
+                    player.playWhenReady = true
+                }
+                ensureProgressTickerRunning()
+
+                holdGestureJob = scope.launch {
+                    while (isActive && activeHoldMode == HoldGestureMode.FORWARD_2X) {
+                        val p = exoPlayer ?: break
+                        val dur = SeekBarMath.resolveEffectiveDurationMs(
+                            playerDurationMs = p.duration,
+                            stateDurationMs = _uiState.value.durationMs,
+                            itemDurationMs = _uiState.value.currentItem?.durationMs ?: 0L
+                        )
+                        val pos = p.currentPosition.coerceAtLeast(0L)
+
+                        if (shouldHoldPauseAtEnd(pos, dur) || p.playbackState == Player.STATE_ENDED) {
+                            val safeEnd = clampForwardHoldPositionMs(pos, dur)
+                            pendingSeekTargetMs = safeEnd
+                            pendingSeekDeadlineMs = System.currentTimeMillis() + 1_200L
+                            runCatching {
+                                p.playWhenReady = false
+                                p.seekTo(safeEnd)
+                            }
+                            _uiState.update { it.copy(positionMs = safeEnd) }
+                            updateRenderedSubtitle(safeEnd)
+                            break
+                        } else {
+                            val clampedPos = if (dur > 0L) pos.coerceIn(0L, dur) else pos
+                            _uiState.update { it.copy(positionMs = clampedPos) }
+                            if (externalCues.isNotEmpty()) {
+                                updateRenderedSubtitle(clampedPos)
+                            }
+                        }
+                        delay(HOLD_FORWARD_MONITOR_MS)
+                    }
+                }
+            }
+
+            HoldGestureMode.REWIND_2X -> {
+                // Media3/ExoPlayer does not support negative playback speeds, so pause forward
+                // playback and issue continuous backward seeks at 2x wall-clock speed.
+                runCatching {
+                    player.playWhenReady = false
+                    player.playbackParameters = PlaybackParameters(holdOriginalSpeed)
+                }
+
+                var virtualPosMs = (pendingSeekTargetMs ?: player.currentPosition).coerceAtLeast(0L)
+                var lastIssuedSeekMs = virtualPosMs
+                var lastTickRealMs = SystemClock.elapsedRealtime()
+
+                holdGestureJob = scope.launch {
+                    delay(HOLD_REWIND_INITIAL_DELAY_MS)
+                    while (isActive && activeHoldMode == HoldGestureMode.REWIND_2X) {
+                        val p = exoPlayer ?: break
+                        val now = SystemClock.elapsedRealtime()
+                        val elapsed = (now - lastTickRealMs).coerceIn(1L, 350L)
+                        lastTickRealMs = now
+
+                        val nextPos = computeContinuousRewindPositionMs(
+                            currentPosMs = virtualPosMs,
+                            elapsedMs = elapsed,
+                            multiplier = HOLD_SPEED_MULTIPLIER
+                        )
+                        virtualPosMs = nextPos
+
+                        if (nextPos != lastIssuedSeekMs) {
+                            lastIssuedSeekMs = nextPos
+                            pendingSeekTargetMs = nextPos
+                            pendingSeekDeadlineMs = System.currentTimeMillis() + 1_200L
+                            runCatching { p.seekTo(nextPos) }
+                            _uiState.update { it.copy(positionMs = nextPos) }
+                            updateRenderedSubtitle(nextPos)
+                        }
+
+                        delay(HOLD_REWIND_TICK_MS)
+                    }
+                }
+            }
+
+            HoldGestureMode.NONE -> Unit
+        }
+    }
+
+    /**
+     * Immediately cancels any active hold-speed/rewind gesture and restores the user's prior
+     * playback speed and play/pause state.
+     */
+    fun stopTemporaryHoldGesture() {
+        holdGestureJob?.cancel()
+        holdGestureJob = null
+        val wasActive = activeHoldMode != HoldGestureMode.NONE
+        activeHoldMode = HoldGestureMode.NONE
+
+        if (!wasActive) {
+            if (_uiState.value.holdGestureMode != HoldGestureMode.NONE) {
+                _uiState.update { it.copy(holdGestureMode = HoldGestureMode.NONE) }
+            }
+            return
+        }
+
+        val restoredSpeed = holdOriginalSpeed.coerceIn(0.25f, 4.0f)
+        val restoredPlayWhenReady = holdOriginalPlayWhenReady
+        val player = exoPlayer
+        if (player != null) {
+            runCatching {
+                player.playbackParameters = PlaybackParameters(restoredSpeed)
+                player.playWhenReady = restoredPlayWhenReady
+            }
+            val currentPos = (pendingSeekTargetMs ?: player.currentPosition).coerceAtLeast(0L)
+            _uiState.update {
+                it.copy(
+                    playbackSpeed = restoredSpeed,
+                    positionMs = currentPos,
+                    holdGestureMode = HoldGestureMode.NONE
+                )
+            }
+            if (restoredPlayWhenReady || player.playbackState == Player.STATE_BUFFERING) {
+                ensureProgressTickerRunning()
+            } else {
+                stopProgressTickerIfIdle()
+            }
+        } else {
+            _uiState.update {
+                it.copy(
+                    playbackSpeed = restoredSpeed,
+                    holdGestureMode = HoldGestureMode.NONE
+                )
+            }
+        }
     }
 
     fun cycleAspectRatio() {
@@ -681,6 +883,7 @@ class PlaybackController(
     }
 
     fun onVideoScreenClosed() {
+        stopTemporaryHoldGesture()
         persistCurrentPosition()
         val state = _uiState.value
         if (!backgroundEnabled && state.currentItem?.mediaType == MediaType.VIDEO && !state.isBackgroundAudioMode) {
@@ -784,6 +987,7 @@ class PlaybackController(
     }
 
     fun stopAndClear() {
+        stopTemporaryHoldGesture()
         persistCurrentPosition()
         sleepTimerJob?.cancel()
         progressJob?.cancel()
@@ -1039,6 +1243,7 @@ class PlaybackController(
     }
 
     fun release() {
+        stopTemporaryHoldGesture()
         persistCurrentPosition()
         progressJob?.cancel()
         progressJob = null
@@ -1061,6 +1266,39 @@ class PlaybackController(
         private const val TAG = "PlaybackController"
         private const val PROGRESS_TICK_MS = 250L
         private const val PERSIST_TICKS_INTERVAL = 40 // 40 * 250ms = 10 seconds
+        internal const val HOLD_SPEED_MULTIPLIER = 2.0f
+        private const val HOLD_FORWARD_MONITOR_MS = 80L
+        private const val HOLD_REWIND_INITIAL_DELAY_MS = 60L
+        private const val HOLD_REWIND_TICK_MS = 110L
+        private const val HOLD_END_STOP_MARGIN_MS = 400L
+
+        internal fun computeContinuousRewindPositionMs(
+            currentPosMs: Long,
+            elapsedMs: Long,
+            multiplier: Float = HOLD_SPEED_MULTIPLIER
+        ): Long {
+            if (currentPosMs <= 0L) return 0L
+            val safeElapsed = elapsedMs.coerceAtLeast(0L)
+            val delta = (safeElapsed.toDouble() * multiplier.toDouble()).toLong().coerceAtLeast(0L)
+            return (currentPosMs - delta).coerceAtLeast(0L)
+        }
+
+        internal fun shouldHoldPauseAtEnd(currentPosMs: Long, durationMs: Long): Boolean {
+            if (durationMs <= 1_000L) return false
+            return currentPosMs >= (durationMs - HOLD_END_STOP_MARGIN_MS)
+        }
+
+        internal fun clampForwardHoldPositionMs(currentPosMs: Long, durationMs: Long): Long {
+            return if (durationMs > 0L) {
+                SeekBarMath.clampSeekTargetMs(
+                    targetMs = currentPosMs,
+                    durationMs = durationMs,
+                    preventImmediateCompletion = true
+                )
+            } else {
+                currentPosMs.coerceAtLeast(0L)
+            }
+        }
 
         internal fun nextFallbackDecoder(current: DecoderMode): DecoderMode? = when (current) {
             DecoderMode.HW -> DecoderMode.HW_PLUS
