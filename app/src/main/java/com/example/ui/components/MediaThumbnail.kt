@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -52,6 +54,7 @@ fun MediaThumbnail(
     contentScale: ContentScale = ContentScale.Crop,
     useDefaultArtworkImageFallback: Boolean = false,
     onAspectRatioResolved: ((Float) -> Unit)? = null,
+    onArtworkDrawableLoaded: ((Drawable?) -> Unit)? = null,
     overlayContent: @Composable BoxScope.() -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -119,16 +122,35 @@ fun MediaThumbnail(
             filterQuality = FilterQuality.High,
             onSuccess = { state ->
                 if (!loadedSuccessfully) loadedSuccessfully = true
+                val drawable = state.result.drawable
                 if (onAspectRatioResolved != null) {
-                    val intrinsic = state.painter.intrinsicSize
-                    if (intrinsic.width.isFinite() && intrinsic.height.isFinite() &&
-                        intrinsic.width > 1f && intrinsic.height > 1f
-                    ) {
-                        onAspectRatioResolved(intrinsic.width / intrinsic.height)
+                    val unwrapped = com.example.util.ArtworkPaletteExtractor.unwrapDrawable(drawable)
+                    val resolvedRatio = when (unwrapped) {
+                        is BitmapDrawable -> {
+                            val bmp = unwrapped.bitmap
+                            if (bmp != null && bmp.width > 0 && bmp.height > 0) {
+                                bmp.width.toFloat() / bmp.height.toFloat()
+                            } else null
+                        }
+                        else -> {
+                            val intrinsic = state.painter.intrinsicSize
+                            if (intrinsic.width.isFinite() && intrinsic.height.isFinite() &&
+                                intrinsic.width > 1f && intrinsic.height > 1f
+                            ) {
+                                intrinsic.width / intrinsic.height
+                            } else null
+                        }
+                    }
+                    if (resolvedRatio != null && resolvedRatio.isFinite() && resolvedRatio > 0.1f) {
+                        onAspectRatioResolved(resolvedRatio)
                     }
                 }
+                onArtworkDrawableLoaded?.invoke(drawable)
             },
-            onError = { if (loadedSuccessfully) loadedSuccessfully = false },
+            onError = {
+                if (loadedSuccessfully) loadedSuccessfully = false
+                onArtworkDrawableLoaded?.invoke(null)
+            },
             modifier = Modifier.fillMaxSize()
         )
 

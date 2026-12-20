@@ -1,8 +1,9 @@
 package com.example.ui.screens
 
+import android.graphics.drawable.Drawable
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -62,6 +63,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -98,12 +100,16 @@ import com.example.ui.components.AddToPlaylistDialog
 import com.example.ui.components.CreatePlaylistDialog
 import com.example.ui.components.MediaThumbnail
 import com.example.util.ArtworkColorPalette
+import com.example.util.ArtworkPaletteExtractor
 import com.example.util.FormatUtils
 import com.example.util.SeekBarMath
 import com.example.util.findActivity
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private data class AudioPlayerUiSnapshot(
     val currentItem: MediaItemModel? = null,
@@ -131,7 +137,10 @@ fun AudioPlayerScreen(
     onShareMedia: (MediaItemModel) -> Unit,
     onPersistAudioFx: () -> Unit,
     onSwitchToVideo: () -> Unit,
-    onCollapse: () -> Unit
+    onCollapse: () -> Unit,
+    dynamicArtworkColorsEnabled: Boolean = true,
+    onArtworkPaletteExtracted: (cacheKey: String, palette: ArtworkColorPalette) -> Unit = { _, _ -> },
+    onArtworkUnavailable: (cacheKey: String) -> Unit = {}
 ) {
     val initialSnapshot = remember(controller) {
         val state = controller.uiState.value
@@ -170,6 +179,7 @@ fun AudioPlayerScreen(
     }.collectAsStateWithLifecycle(initialValue = initialSnapshot)
     val eqState by controller.audioEffects.state.collectAsStateWithLifecycle()
     val volumeController = rememberMediaVolumeController()
+    val paletteScope = rememberCoroutineScope()
 
     var showMoreMenuSheet by remember { mutableStateOf(false) }
     var showEqualizerSheet by remember { mutableStateOf(false) }
@@ -213,29 +223,60 @@ fun AudioPlayerScreen(
 
     val item = uiState.currentItem
     val nextItem = uiState.nextItem
+    val itemCacheKey = if (item != null) "${item.uri}|${item.albumArtUri.orEmpty()}" else ""
+    val currentItemCacheKey by rememberUpdatedState(itemCacheKey)
+    val currentDynamicEnabled by rememberUpdatedState(dynamicArtworkColorsEnabled)
+    val currentOnExtracted by rememberUpdatedState(onArtworkPaletteExtracted)
+    val currentOnUnavailable by rememberUpdatedState(onArtworkUnavailable)
 
-    // Track natural artwork aspect ratio per track to eliminate vertical letterboxing
-    val defaultAspectRatio = if (item?.mediaType == MediaType.VIDEO) 16f / 9f else 1f
-    var resolvedAspectRatio by remember(item?.uri, item?.albumArtUri) {
-        mutableFloatStateOf(defaultAspectRatio)
+    // Preserve exact original aspect ratio per track (cached to eliminate flicker when revisiting)
+    val fallbackAspectRatio = if (item?.mediaType == MediaType.VIDEO) 16f / 9f else 1f
+    var resolvedAspectRatio by remember(itemCacheKey) {
+        mutableFloatStateOf(
+            AudioPlayerLayoutMath.getCachedAspectRatio(itemCacheKey) ?: fallbackAspectRatio
+        )
     }
-    val animatedAspectRatio by animateFloatAsState(
-        targetValue = resolvedAspectRatio.coerceIn(0.80f, 1.85f),
-        animationSpec = tween(durationMillis = 260),
-        label = "audio_artwork_aspect_ratio"
-    )
+
+    // Extract colors directly from the actual Coil Drawable once loaded so colors ALWAYS match
+    // the displayed artwork and never stay stuck on blue/cyan.
+    val handleArtworkDrawableLoaded: (String, Drawable?) -> Unit = remember {
+        { expectedKey: String, drawable: Drawable? ->
+            if (currentDynamicEnabled && expectedKey.isNotEmpty() && expectedKey == currentItemCacheKey) {
+                if (drawable == null) {
+                    currentOnUnavailable(expectedKey)
+                } else {
+                    val cached = ArtworkPaletteExtractor.getCached(expectedKey)
+                    if (cached != null && cached.isArtworkDerived) {
+                        currentOnExtracted(expectedKey, cached)
+                    } else {
+                        paletteScope.launch {
+                            val extracted = withContext(Dispatchers.Default) {
+                                ArtworkPaletteExtractor.extractFromDrawable(drawable)
+                            }
+                            if (currentDynamicEnabled && expectedKey == currentItemCacheKey) {
+                                if (extracted != null && extracted.isArtworkDerived) {
+                                    currentOnExtracted(expectedKey, extracted)
+                                } else {
+                                    currentOnUnavailable(expectedKey)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     val amoledAmbientBrush = remember(
         palette.backgroundTop,
         palette.backgroundMid,
-        palette.accentColor,
-        palette.complementaryAccent
+        palette.accentColor
     ) {
         Brush.verticalGradient(
             colorStops = arrayOf(
-                0.0f to lerp(palette.backgroundTop, palette.accentColor, 0.08f),
-                0.34f to palette.backgroundMid,
-                0.70f to Color.Black,
+                0.0f to lerp(palette.backgroundTop, palette.accentColor, 0.12f),
+                0.36f to palette.backgroundMid,
+                0.72f to Color.Black,
                 1.0f to Color.Black
             )
         )
@@ -243,13 +284,13 @@ fun AudioPlayerScreen(
     val artworkBorderBrush = remember(palette.accentColor, palette.complementaryAccent) {
         Brush.linearGradient(
             colors = listOf(
-                palette.accentColor.copy(alpha = 0.72f),
-                palette.complementaryAccent.copy(alpha = 0.52f),
-                palette.accentColor.copy(alpha = 0.34f)
+                palette.accentColor.copy(alpha = 0.78f),
+                palette.complementaryAccent.copy(alpha = 0.56f),
+                palette.accentColor.copy(alpha = 0.36f)
             )
         )
     }
-    val controlAccentTint = lerp(palette.contentColor, palette.accentColor, 0.24f)
+    val controlAccentTint = lerp(palette.contentColor, palette.accentColor, 0.28f)
     val playRingBrush = remember(palette.accentColor, palette.complementaryAccent) {
         Brush.linearGradient(
             colors = listOf(palette.accentColor, palette.complementaryAccent)
@@ -277,44 +318,38 @@ fun AudioPlayerScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            val isCompactHeight = maxHeight < 700.dp
-            val isTallHeight = maxHeight >= 800.dp
             val horizontalPad = if (maxWidth < 360.dp) 14.dp else 20.dp
-            val availableWidth = (maxWidth - horizontalPad * 2).coerceAtLeast(180.dp)
             val hasNext = nextItem != null
 
-            // Cap artwork height smartly so every control fits cleanly with zero dead gaps
-            val artworkMaxHeight = when {
-                isCompactHeight && hasNext -> (maxHeight * 0.28f).coerceIn(140.dp, 205.dp)
-                isCompactHeight -> (maxHeight * 0.36f).coerceIn(160.dp, 240.dp)
-                isTallHeight && hasNext -> (maxHeight * 0.36f).coerceIn(220.dp, 310.dp)
-                hasNext -> (maxHeight * 0.33f).coerceIn(195.dp, 275.dp)
-                else -> (maxHeight * 0.40f).coerceIn(230.dp, 340.dp)
-            }
-            val idealHeightForFullWidth = availableWidth / animatedAspectRatio
-            val artworkWidth = if (idealHeightForFullWidth <= artworkMaxHeight) {
-                availableWidth
-            } else {
-                (artworkMaxHeight * animatedAspectRatio).coerceAtMost(availableWidth)
-            }
-            val artworkHeight = if (idealHeightForFullWidth <= artworkMaxHeight) {
-                idealHeightForFullWidth.coerceAtLeast(120.dp)
-            } else {
-                artworkMaxHeight
-            }
+            val targetLayout = AudioPlayerLayoutMath.compute(
+                screenWidthDp = maxWidth.value,
+                screenHeightDp = maxHeight.value,
+                horizontalPaddingDp = horizontalPad.value,
+                rawAspectRatio = resolvedAspectRatio,
+                hasNextItem = hasNext
+            )
 
-            val artworkToInfoGap = if (isCompactHeight) 10.dp else 16.dp
-            val infoToSeekGap = if (isCompactHeight) 4.dp else 8.dp
-            val seekToControlsGap = if (isCompactHeight) 4.dp else 6.dp
-            val controlsToQuickGap = if (isCompactHeight) 8.dp else 12.dp
-            val bottomSectionGap = if (isCompactHeight) 8.dp else 10.dp
+            // Smooth layout transitions when switching between rectangular and square artwork
+            val layoutAnimSpec = tween<androidx.compose.ui.unit.Dp>(durationMillis = 280)
+            val artworkWidth by animateDpAsState(targetLayout.artworkWidthDp.dp, layoutAnimSpec, label = "art_w")
+            val artworkHeight by animateDpAsState(targetLayout.artworkHeightDp.dp, layoutAnimSpec, label = "art_h")
+            val gapTopToArt by animateDpAsState(targetLayout.gapTopToArtDp.dp, layoutAnimSpec, label = "gap_top")
+            val gapArtToInfo by animateDpAsState(targetLayout.gapArtToInfoDp.dp, layoutAnimSpec, label = "gap_art_info")
+            val gapInfoToSeek by animateDpAsState(targetLayout.gapInfoToSeekDp.dp, layoutAnimSpec, label = "gap_info_seek")
+            val gapSeekToControls by animateDpAsState(targetLayout.gapSeekToControlsDp.dp, layoutAnimSpec, label = "gap_seek_ctrl")
+            val gapControlsToQuick by animateDpAsState(targetLayout.gapControlsToQuickDp.dp, layoutAnimSpec, label = "gap_ctrl_quick")
+            val gapQuickToUpNext by animateDpAsState(targetLayout.gapQuickToUpNextDp.dp, layoutAnimSpec, label = "gap_quick_next")
+            val gapUpNextToVolume by animateDpAsState(targetLayout.gapUpNextToVolumeDp.dp, layoutAnimSpec, label = "gap_next_vol")
+            val bottomPadding by animateDpAsState(targetLayout.bottomPaddingDp.dp, layoutAnimSpec, label = "pad_bottom")
+
+            val isCompact = targetLayout.isCompact
             val artworkShape = RoundedCornerShape(22.dp)
             val currentVolumeController by rememberUpdatedState(volumeController)
 
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState(), enabled = isCompactHeight)
+                    .verticalScroll(rememberScrollState(), enabled = targetLayout.needsScroll)
                     .padding(horizontal = horizontalPad),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -323,7 +358,7 @@ fun AudioPlayerScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 2.dp, bottom = if (isCompactHeight) 0.dp else 4.dp)
+                        .padding(top = 2.dp)
                         .pointerInput(Unit) {
                             detectVerticalDragGestures(
                                 onDragStart = { dragAccumulator = 0f },
@@ -360,7 +395,7 @@ fun AudioPlayerScreen(
                             tint = if (isFavorite) {
                                 palette.accentColor
                             } else {
-                                lerp(palette.contentColor, palette.accentColor, 0.14f).copy(alpha = 0.88f)
+                                lerp(palette.contentColor, palette.accentColor, 0.16f).copy(alpha = 0.90f)
                             },
                             modifier = Modifier.size(24.dp)
                         )
@@ -373,30 +408,29 @@ fun AudioPlayerScreen(
                         Icon(
                             imageVector = Icons.Rounded.MoreVert,
                             contentDescription = "More options",
-                            tint = palette.contentColor.copy(alpha = 0.90f),
+                            tint = palette.contentColor.copy(alpha = 0.92f),
                             modifier = Modifier.size(24.dp)
                         )
                     }
                 }
 
-                Spacer(Modifier.height(if (isCompactHeight) 4.dp else 8.dp))
+                Spacer(Modifier.height(gapTopToArt))
 
-                // 2. Adaptive Album Artwork with subtle dynamic gradient border & soft ambient glow
+                // 2. Adaptive Album Artwork preserving exact original aspect ratio (no crop/stretch/bars)
                 Box(
                     modifier = Modifier
                         .width(artworkWidth)
                         .height(artworkHeight)
                         .drawBehind {
                             val cornerPx = 22.dp.toPx()
-                            val glowSpreadOuter = 20.dp.toPx()
-                            val glowSpreadInner = 8.dp.toPx()
+                            val glowSpreadOuter = 22.dp.toPx()
+                            val glowSpreadInner = 7.dp.toPx()
 
-                            // Soft outer ambient wash matching extracted dominant & complementary colors
                             drawCircle(
                                 brush = Brush.radialGradient(
                                     colors = listOf(
-                                        palette.accentColor.copy(alpha = 0.24f),
-                                        palette.complementaryAccent.copy(alpha = 0.10f),
+                                        palette.accentColor.copy(alpha = 0.28f),
+                                        palette.complementaryAccent.copy(alpha = 0.12f),
                                         Color.Transparent
                                     ),
                                     center = Offset(size.width * 0.5f, size.height * 0.52f),
@@ -408,8 +442,8 @@ fun AudioPlayerScreen(
                             drawRoundRect(
                                 brush = Brush.linearGradient(
                                     colors = listOf(
-                                        palette.accentColor.copy(alpha = 0.18f),
-                                        palette.complementaryAccent.copy(alpha = 0.12f)
+                                        palette.accentColor.copy(alpha = 0.20f),
+                                        palette.complementaryAccent.copy(alpha = 0.14f)
                                     )
                                 ),
                                 topLeft = Offset(-glowSpreadInner, -glowSpreadInner),
@@ -446,7 +480,7 @@ fun AudioPlayerScreen(
                 ) {
                     Surface(
                         shape = artworkShape,
-                        color = palette.surfaceElevated.copy(alpha = 0.65f),
+                        color = Color.Transparent,
                         shadowElevation = 18.dp,
                         modifier = Modifier
                             .fillMaxSize()
@@ -454,17 +488,28 @@ fun AudioPlayerScreen(
                     ) {
                         Box(modifier = Modifier.fillMaxSize()) {
                             if (item != null) {
+                                val expectedKey = itemCacheKey
                                 MediaThumbnail(
                                     item = item,
                                     cornerRadius = 22.dp,
                                     requestWidthPx = 1080,
                                     requestHeightPx = 1080,
-                                    contentScale = ContentScale.Crop,
+                                    contentScale = ContentScale.Fit,
                                     useDefaultArtworkImageFallback = true,
                                     onAspectRatioResolved = { ratio ->
                                         if (ratio.isFinite() && ratio > 0.1f) {
-                                            resolvedAspectRatio = ratio.coerceIn(0.80f, 1.85f)
+                                            val clamped = ratio.coerceIn(
+                                                AudioPlayerLayoutMath.MIN_ASPECT_RATIO,
+                                                AudioPlayerLayoutMath.MAX_ASPECT_RATIO
+                                            )
+                                            AudioPlayerLayoutMath.putCachedAspectRatio(expectedKey, clamped)
+                                            if (expectedKey == currentItemCacheKey) {
+                                                resolvedAspectRatio = clamped
+                                            }
                                         }
+                                    },
+                                    onArtworkDrawableLoaded = { drawable ->
+                                        handleArtworkDrawableLoaded(expectedKey, drawable)
                                     },
                                     modifier = Modifier.fillMaxSize()
                                 )
@@ -526,7 +571,7 @@ fun AudioPlayerScreen(
                     }
                 }
 
-                Spacer(Modifier.height(artworkToInfoGap))
+                Spacer(Modifier.height(gapArtToInfo))
 
                 // 3. Song Title, Artist Name & Equalizer Icon
                 Row(
@@ -539,7 +584,7 @@ fun AudioPlayerScreen(
                     ) {
                         Text(
                             text = item?.title ?: "Nothing Playing",
-                            style = if (isCompactHeight) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
+                            style = if (isCompact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
                             color = palette.contentColor,
                             maxLines = 1,
@@ -587,7 +632,7 @@ fun AudioPlayerScreen(
                     }
                 }
 
-                Spacer(Modifier.height(infoToSeekGap))
+                Spacer(Modifier.height(gapInfoToSeek))
 
                 // 4. Playback Seekbar with elapsed and total duration
                 AudioSeekSection(
@@ -598,10 +643,9 @@ fun AudioPlayerScreen(
                     palette = palette
                 )
 
-                Spacer(Modifier.height(seekToControlsGap))
+                Spacer(Modifier.height(gapSeekToControls))
 
-                // 5. Main Playback Controls (moved closer to seekbar)
-                // Order: Repeat | Previous Track | Play/Pause | Next Track | Playback Queue
+                // 5. Main Playback Controls: Repeat | Previous | Play/Pause | Next | Playback Queue
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -625,7 +669,7 @@ fun AudioPlayerScreen(
                                 tint = if (repeatActive) {
                                     palette.accentColor
                                 } else {
-                                    lerp(palette.secondaryContentColor, palette.accentColor, 0.22f)
+                                    lerp(palette.secondaryContentColor, palette.accentColor, 0.24f)
                                 },
                                 modifier = Modifier.size(24.dp)
                             )
@@ -655,7 +699,7 @@ fun AudioPlayerScreen(
                         )
                     }
 
-                    val playButtonSize = if (isCompactHeight) 62.dp else 70.dp
+                    val playButtonSize = if (isCompact) 62.dp else 70.dp
                     Box(
                         modifier = Modifier
                             .size(playButtonSize)
@@ -663,8 +707,8 @@ fun AudioPlayerScreen(
                                 drawCircle(
                                     brush = Brush.radialGradient(
                                         colors = listOf(
-                                            palette.accentColor.copy(alpha = 0.28f),
-                                            palette.complementaryAccent.copy(alpha = 0.10f),
+                                            palette.accentColor.copy(alpha = 0.30f),
+                                            palette.complementaryAccent.copy(alpha = 0.12f),
                                             Color.Transparent
                                         )
                                     ),
@@ -675,8 +719,8 @@ fun AudioPlayerScreen(
                             .background(
                                 Brush.linearGradient(
                                     listOf(
-                                        palette.accentColor.copy(alpha = 0.20f),
-                                        palette.complementaryAccent.copy(alpha = 0.12f)
+                                        palette.accentColor.copy(alpha = 0.22f),
+                                        palette.complementaryAccent.copy(alpha = 0.13f)
                                     )
                                 )
                             )
@@ -693,7 +737,7 @@ fun AudioPlayerScreen(
                             imageVector = if (uiState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = if (uiState.isPlaying) "Pause" else "Play",
                             tint = palette.contentColor,
-                            modifier = Modifier.size(if (isCompactHeight) 34.dp else 38.dp)
+                            modifier = Modifier.size(if (isCompact) 34.dp else 38.dp)
                         )
                     }
 
@@ -726,13 +770,7 @@ fun AudioPlayerScreen(
                     }
                 }
 
-                // Distribute remaining space gently without leaving dead voids
-                if (!isCompactHeight) {
-                    Spacer(Modifier.weight(1f, fill = true))
-                    Spacer(Modifier.height(controlsToQuickGap))
-                } else {
-                    Spacer(Modifier.height(controlsToQuickGap))
-                }
+                Spacer(Modifier.height(gapControlsToQuick))
 
                 // 6. Quick Audio Controls: Shuffle | Equalizer | Sleep Timer | Speed
                 AudioQuickControlsRow(
@@ -742,7 +780,7 @@ fun AudioPlayerScreen(
                     sleepAfterCurrentTrack = uiState.sleepAfterCurrentTrack,
                     playbackSpeed = uiState.playbackSpeed,
                     palette = palette,
-                    compact = isCompactHeight,
+                    compact = isCompact,
                     onToggleShuffle = { controller.toggleShuffle() },
                     onOpenEqualizer = { showEqualizerSheet = true },
                     onOpenSleepTimer = { showSleepSheet = true },
@@ -756,28 +794,28 @@ fun AudioPlayerScreen(
                     exit = fadeOut(tween(150))
                 ) {
                     Column {
-                        Spacer(Modifier.height(bottomSectionGap))
+                        Spacer(Modifier.height(gapQuickToUpNext))
                         if (nextItem != null) {
                             UpNextCard(
                                 nextItem = nextItem,
                                 palette = palette,
-                                compact = isCompactHeight,
+                                compact = isCompact,
                                 onClick = { showQueueSheet = true }
                             )
                         }
                     }
                 }
 
-                Spacer(Modifier.height(bottomSectionGap))
+                Spacer(Modifier.height(gapUpNextToVolume))
 
                 // 8. Media Volume Slider (at bottom, below Up Next Card)
                 AudioVolumeSliderCard(
                     volumeController = volumeController,
                     palette = palette,
-                    compact = isCompactHeight
+                    compact = isCompact
                 )
 
-                Spacer(Modifier.height(if (isCompactHeight) 10.dp else 14.dp))
+                Spacer(Modifier.height(bottomPadding))
             }
         }
     }

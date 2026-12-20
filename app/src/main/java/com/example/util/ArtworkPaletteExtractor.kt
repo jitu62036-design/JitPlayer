@@ -1,6 +1,10 @@
 package com.example.util
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import android.os.Build
 import android.util.LruCache
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -113,24 +117,91 @@ object ArtworkPaletteExtractor {
         )
     }
 
-    fun extractFromBitmap(bitmap: Bitmap): ArtworkColorPalette {
-        val sampleSize = 28
-        val scaled = if (bitmap.width > sampleSize || bitmap.height > sampleSize) {
-            Bitmap.createScaledBitmap(bitmap, sampleSize, sampleSize, true)
-        } else {
-            bitmap
+    /**
+     * Unwraps Coil's CrossfadeDrawable without requiring Animatable2Compat on the compile classpath
+     * so we always sample the incoming target artwork instead of the fading-out previous track.
+     */
+    internal fun unwrapDrawable(drawable: Drawable): Drawable {
+        if (drawable.javaClass.name == "coil.drawable.CrossfadeDrawable") {
+            runCatching {
+                val end = drawable.javaClass.getMethod("getEnd").invoke(drawable) as? Drawable
+                if (end != null) return end
+                val start = drawable.javaClass.getMethod("getStart").invoke(drawable) as? Drawable
+                if (start != null) return start
+            }
         }
+        return drawable
+    }
+
+    /**
+     * Safely extracts a palette directly from the [Drawable] currently displayed by Coil
+     * (unwrapping CrossfadeDrawable and copying hardware-backed bitmaps via a tiny 32x32
+     * software canvas). Returns null when the drawable cannot be sampled.
+     */
+    fun extractFromDrawable(drawable: Drawable): ArtworkColorPalette? {
+        val resolved = unwrapDrawable(drawable)
         return try {
+            if (resolved is BitmapDrawable) {
+                val bmp = resolved.bitmap
+                if (bmp != null && !bmp.isRecycled && bmp.width > 0 && bmp.height > 0) {
+                    val palette = extractFromBitmapOrNull(bmp)
+                    if (palette != null) return palette
+                }
+            }
+            val size = 32
+            val scratch = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            try {
+                val canvas = Canvas(scratch)
+                val prevBounds = resolved.copyBounds()
+                resolved.setBounds(0, 0, size, size)
+                resolved.draw(canvas)
+                resolved.bounds = prevBounds
+                extractFromBitmapOrNull(scratch)
+            } finally {
+                if (!scratch.isRecycled) scratch.recycle()
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun extractFromBitmap(bitmap: Bitmap): ArtworkColorPalette {
+        return extractFromBitmapOrNull(bitmap) ?: ArtworkColorPalette.AmoledDefault
+    }
+
+    private fun extractFromBitmapOrNull(bitmap: Bitmap): ArtworkColorPalette? {
+        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return null
+        val sampleSize = 32
+        var softwareCopy: Bitmap? = null
+        var scaled: Bitmap? = null
+        return try {
+            val readable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                bitmap.config == Bitmap.Config.HARDWARE
+            ) {
+                bitmap.copy(Bitmap.Config.ARGB_8888, false)?.also { softwareCopy = it } ?: return null
+            } else {
+                bitmap
+            }
+            scaled = if (readable.width > sampleSize || readable.height > sampleSize) {
+                Bitmap.createScaledBitmap(readable, sampleSize, sampleSize, true)
+            } else {
+                readable
+            }
             val width = scaled.width
             val height = scaled.height
             val pixels = IntArray(width * height)
             scaled.getPixels(pixels, 0, width, 0, 0, width, height)
-            extractFromPixels(pixels)
+            extractFromPixels(pixels).takeIf { it.isArtworkDerived }
         } catch (_: Throwable) {
-            ArtworkColorPalette.AmoledDefault
+            null
         } finally {
-            if (scaled !== bitmap && !scaled.isRecycled) {
-                scaled.recycle()
+            val s = scaled
+            if (s != null && s !== bitmap && s !== softwareCopy && !s.isRecycled) {
+                s.recycle()
+            }
+            val sc = softwareCopy
+            if (sc != null && !sc.isRecycled) {
+                sc.recycle()
             }
         }
     }
@@ -207,11 +278,13 @@ object ArtworkPaletteExtractor {
             val l = hsl[2]
             totalLuminance += l
 
-            if (s < 0.12f || l < 0.06f || l > 0.94f) continue
+            if (s < 0.08f || l < 0.05f || l > 0.95f) continue
 
             val bucket = ((h / 15f).toInt()).coerceIn(0, 23)
-            val lightnessScore = 1.0 - abs(l - 0.50) * 1.35
-            val weight = (s * s * 2.5 + 0.25) * lightnessScore.coerceAtLeast(0.12)
+            val lightnessScore = 1.0 - abs(l - 0.50) * 1.15
+            // Favor vibrant mid-lightness colors so colorful focal subjects beat dark neutral edges
+            val vibrancyBoost = 1.0 + (s * 1.8)
+            val weight = (s * s * 3.0 + 0.18) * vibrancyBoost * lightnessScore.coerceAtLeast(0.14)
 
             val rad = Math.toRadians(h.toDouble())
             bucketWeight[bucket] += weight
@@ -251,22 +324,32 @@ object ArtworkPaletteExtractor {
 
         val dominantHue: Float
         val dominantSat: Float
+        val isNeutralMonochrome: Boolean
 
-        if (dominantBucket >= 0 && dominantWeight > 0.45) {
+        if (dominantBucket >= 0 && dominantWeight > 0.16) {
             val avgRad = atan2(bucketHueSin[dominantBucket], bucketHueCos[dominantBucket])
             val deg = Math.toDegrees(avgRad).toFloat()
             dominantHue = if (deg < 0f) deg + 360f else deg
-            dominantSat = (bucketSatSum[dominantBucket] / dominantWeight).toFloat().coerceIn(0.26f, 0.88f)
+            dominantSat = (bucketSatSum[dominantBucket] / dominantWeight).toFloat().coerceIn(0.32f, 0.92f)
+            isNeutralMonochrome = false
         } else {
             val avgR = (neutralR / validCount).toInt().coerceIn(0, 255)
             val avgG = (neutralG / validCount).toInt().coerceIn(0, 255)
             val avgB = (neutralB / validCount).toInt().coerceIn(0, 255)
             rgbToHsl(avgR, avgG, avgB, hsl)
-            dominantHue = if (hsl[1] < 0.05f) 220f else hsl[0]
-            dominantSat = hsl[1].coerceIn(0.12f, 0.26f)
+            if (hsl[1] < 0.07f) {
+                // True monochrome/neutral artwork: use refined silver-charcoal (never hardcoded blue!)
+                dominantHue = 0f
+                dominantSat = 0.04f
+                isNeutralMonochrome = true
+            } else {
+                dominantHue = hsl[0]
+                dominantSat = hsl[1].coerceIn(0.18f, 0.42f)
+                isNeutralMonochrome = false
+            }
         }
 
-        val complementaryHue = if (secondaryBucket >= 0 && secondaryWeight > dominantWeight * 0.22) {
+        val complementaryHue = if (!isNeutralMonochrome && secondaryBucket >= 0 && secondaryWeight > dominantWeight * 0.18) {
             val rad = atan2(bucketHueSin[secondaryBucket], bucketHueCos[secondaryBucket])
             val deg = Math.toDegrees(rad).toFloat()
             if (deg < 0f) deg + 360f else deg
@@ -276,11 +359,13 @@ object ArtworkPaletteExtractor {
 
         // Adapt background depth cleanly for both bright/pastel and dark artwork
         var topLightness = when {
+            isNeutralMonochrome -> 0.14f
             isBrightArtwork -> 0.22f
             isVeryDarkArtwork -> 0.17f
             else -> 0.21f
         }
         val bgSat = when {
+            isNeutralMonochrome -> 0.02f
             isBrightArtwork -> (dominantSat * 0.65f).coerceIn(0.22f, 0.58f)
             isVeryDarkArtwork -> (dominantSat * 0.72f).coerceIn(0.20f, 0.56f)
             else -> (dominantSat * 0.76f).coerceIn(0.24f, 0.66f)
@@ -294,7 +379,7 @@ object ArtworkPaletteExtractor {
 
         val backgroundMid = hslToColor(
             hue = blendHue(dominantHue, complementaryHue, 0.22f),
-            saturation = (bgSat * 0.82f).coerceIn(0.14f, 0.50f),
+            saturation = if (isNeutralMonochrome) 0.02f else (bgSat * 0.82f).coerceIn(0.14f, 0.50f),
             lightness = (topLightness * 0.36f).coerceIn(0.025f, 0.065f)
         )
 
@@ -302,7 +387,7 @@ object ArtworkPaletteExtractor {
 
         val surfaceElevated = hslToColor(
             hue = dominantHue,
-            saturation = (bgSat * 0.72f).coerceIn(0.16f, 0.48f),
+            saturation = if (isNeutralMonochrome) 0.02f else (bgSat * 0.72f).coerceIn(0.16f, 0.48f),
             lightness = (topLightness * 0.78f).coerceIn(0.11f, 0.18f)
         )
 
@@ -315,29 +400,34 @@ object ArtworkPaletteExtractor {
         }
         val miniEnd = hslToColor(
             hue = (dominantHue + 14f) % 360f,
-            saturation = (bgSat * 0.82f).coerceIn(0.12f, 0.52f),
+            saturation = if (isNeutralMonochrome) 0.02f else (bgSat * 0.82f).coerceIn(0.12f, 0.52f),
             lightness = (miniLightness * 0.62f).coerceAtLeast(0.06f)
         )
 
         // Vibrant, high-contrast accent for seekbar, play/pause ring, favorite, repeat, EQ
-        var accentLightness = if (isVeryDarkArtwork) 0.70f else 0.66f
-        val accentSat = dominantSat.coerceIn(0.52f, 0.94f)
+        var accentLightness = when {
+            isNeutralMonochrome -> 0.84f
+            isVeryDarkArtwork -> 0.70f
+            else -> 0.66f
+        }
+        val accentSat = if (isNeutralMonochrome) 0.04f else dominantSat.coerceIn(0.56f, 0.94f)
         var accentColor = hslToColor(dominantHue, accentSat, accentLightness)
-        while (contrastRatio(backgroundTop, accentColor) < 3.6 && accentLightness < 0.88f) {
+        while (contrastRatio(backgroundTop, accentColor) < 3.8 && accentLightness < 0.88f) {
             accentLightness += 0.04f
             accentColor = hslToColor(dominantHue, accentSat, accentLightness)
         }
 
-        var compLightness = 0.70f
-        var compAccent = hslToColor(complementaryHue, dominantSat.coerceIn(0.42f, 0.86f), compLightness)
-        while (contrastRatio(backgroundMid, compAccent) < 4.0 && compLightness < 0.88f) {
+        var compLightness = if (isNeutralMonochrome) 0.72f else 0.70f
+        val compSat = if (isNeutralMonochrome) 0.04f else dominantSat.coerceIn(0.46f, 0.88f)
+        var compAccent = hslToColor(complementaryHue, compSat, compLightness)
+        while (contrastRatio(backgroundMid, compAccent) < 4.2 && compLightness < 0.88f) {
             compLightness += 0.04f
-            compAccent = hslToColor(complementaryHue, dominantSat.coerceIn(0.42f, 0.86f), compLightness)
+            compAccent = hslToColor(complementaryHue, compSat, compLightness)
         }
 
         val secondaryContent = hslToColor(
             hue = dominantHue,
-            saturation = (bgSat * 0.26f).coerceIn(0.05f, 0.20f),
+            saturation = if (isNeutralMonochrome) 0.02f else (bgSat * 0.24f).coerceIn(0.05f, 0.18f),
             lightness = 0.82f
         )
 

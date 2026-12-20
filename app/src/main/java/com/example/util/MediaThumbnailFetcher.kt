@@ -160,14 +160,30 @@ class MediaThumbnailFetcher(
             request: MediaThumbnailRequest
         ): Bitmap? = withContext(Dispatchers.IO) {
             runCatching {
-                val imageRequest = ImageRequest.Builder(context)
+                val appCtx = context.applicationContext
+                val imageRequest = ImageRequest.Builder(appCtx)
                     .data(request)
                     .allowHardware(false) // Software bitmap needed for getPixels palette extraction
+                    .precision(coil.size.Precision.INEXACT)
+                    .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
+                    .diskCachePolicy(coil.request.CachePolicy.ENABLED)
                     .size(request.widthPx, request.heightPx)
                     .build()
-                val result = Coil.imageLoader(context).execute(imageRequest)
+                val result = Coil.imageLoader(appCtx).execute(imageRequest)
                 if (result is SuccessResult) {
-                    (result.drawable as? BitmapDrawable)?.bitmap
+                    val resolved = ArtworkPaletteExtractor.unwrapDrawable(result.drawable)
+                    val bmp = (resolved as? BitmapDrawable)?.bitmap
+                    if (bmp != null && !bmp.isRecycled) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                            bmp.config == Bitmap.Config.HARDWARE
+                        ) {
+                            bmp.copy(Bitmap.Config.ARGB_8888, false)
+                        } else {
+                            bmp
+                        }
+                    } else {
+                        null
+                    }
                 } else {
                     null
                 }

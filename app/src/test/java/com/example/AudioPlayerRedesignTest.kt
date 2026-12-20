@@ -201,4 +201,75 @@ class AudioPlayerRedesignTest {
         assertEquals(Color.Black, customFallback.backgroundBottom)
         assertNotEquals(customFallback.accentColor, ArtworkColorPalette.AmoledDefault.accentColor)
     }
+
+    @Test
+    fun artworkPalette_extractsVibrantSubjectOverDarkEdgesAndAvoidsBlueOnMonochrome() {
+        // Dark edges + smaller vibrant amber/gold focal subject (typical song thumbnail)
+        val pixels = IntArray(400) { idx ->
+            if (idx % 4 == 0) 0xFFF59E0B.toInt() else 0xFF141414.toInt()
+        }
+        val palette = ArtworkPaletteExtractor.extractFromPixels(pixels)
+        assertTrue(palette.isArtworkDerived)
+        assertTrue("Expected warm amber/gold red > blue channel", palette.accentColor.red > palette.accentColor.blue)
+
+        // Pure grayscale/monochrome artwork should stay neutral silver (not blue)
+        val grayPixels = IntArray(400) { idx -> if (idx % 2 == 0) 0xFF222222.toInt() else 0xFFCCCCCC.toInt() }
+        val monoPalette = ArtworkPaletteExtractor.extractFromPixels(grayPixels)
+        assertTrue(monoPalette.isArtworkDerived)
+        val channelSpread = maxOf(
+            kotlin.math.abs(monoPalette.accentColor.red - monoPalette.accentColor.green),
+            kotlin.math.abs(monoPalette.accentColor.green - monoPalette.accentColor.blue),
+            kotlin.math.abs(monoPalette.accentColor.red - monoPalette.accentColor.blue)
+        )
+        assertTrue("Expected neutral monochrome accent without blue cast, spread=$channelSpread", channelSpread < 0.12f)
+    }
+
+    @Test
+    fun adaptiveLayout_preservesAspectRatioAndDistributesSpaceEvenly() {
+        val rect = com.example.ui.screens.AudioPlayerLayoutMath.compute(
+            screenWidthDp = 390f,
+            screenHeightDp = 780f,
+            horizontalPaddingDp = 20f,
+            rawAspectRatio = 16f / 9f,
+            hasNextItem = true
+        )
+        val square = com.example.ui.screens.AudioPlayerLayoutMath.compute(
+            screenWidthDp = 390f,
+            screenHeightDp = 780f,
+            horizontalPaddingDp = 20f,
+            rawAspectRatio = 1f,
+            hasNextItem = true
+        )
+        val portrait = com.example.ui.screens.AudioPlayerLayoutMath.compute(
+            screenWidthDp = 390f,
+            screenHeightDp = 780f,
+            horizontalPaddingDp = 20f,
+            rawAspectRatio = 0.75f,
+            hasNextItem = true
+        )
+
+        // Exact aspect ratio preserved with zero cropping/stretching
+        assertEquals(16f / 9f, rect.artworkWidthDp / rect.artworkHeightDp, 0.02f)
+        assertEquals(1f, square.artworkWidthDp / square.artworkHeightDp, 0.02f)
+        assertEquals(0.75f, portrait.artworkWidthDp / portrait.artworkHeightDp, 0.02f)
+
+        // Rectangular artwork distributes extra vertical room across sections instead of one giant gap
+        assertTrue(rect.gapArtToInfoDp > square.gapArtToInfoDp)
+        assertTrue(rect.gapControlsToQuickDp > square.gapControlsToQuickDp)
+        assertTrue(rect.gapControlsToQuickDp <= 32f)
+        assertTrue(!rect.needsScroll)
+        assertTrue(!square.needsScroll)
+        assertTrue(!portrait.needsScroll)
+
+        // Compact phone still fits cleanly without excessive dead space
+        val compactRect = com.example.ui.screens.AudioPlayerLayoutMath.compute(
+            screenWidthDp = 360f,
+            screenHeightDp = 640f,
+            horizontalPaddingDp = 16f,
+            rawAspectRatio = 16f / 9f,
+            hasNextItem = true
+        )
+        assertEquals(16f / 9f, compactRect.artworkWidthDp / compactRect.artworkHeightDp, 0.02f)
+        assertTrue(compactRect.artworkHeightDp > 120f)
+    }
 }
