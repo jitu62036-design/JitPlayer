@@ -129,6 +129,11 @@
     <string name="dynamic_artwork_colors">डायनामिक आर्टवर्क रंग</string>
     <string name="dynamic_artwork_colors_desc">ऑडियो प्लेयर और मिनी प्लेयर की थीम को एल्बम आर्टवर्क के अनुसार बदलें</string>
     <string name="shuffle">शफ़ल</string>
+    <string name="speed_short">गति</string>
+    <string name="up_next">अगला गाना</string>
+    <string name="volume_label">वॉल्यूम</string>
+    <string name="mute">म्यूट करें</string>
+    <string name="unmute">अनम्यूट करें</string>
     <string name="song_details">गाने का विवरण</string>
     <string name="settings_about">JitPlay के बारे में</string>
     <string name="installed_version_label">संस्करण</string>

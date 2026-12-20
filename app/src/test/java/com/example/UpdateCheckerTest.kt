@@ -15,13 +15,13 @@ import org.junit.Test
 class UpdateCheckerTest {
 
     @Test
-    fun permanentGitHubOwnerAndAppIdentityArePreservedForV1_9() {
+    fun permanentGitHubOwnerAndAppIdentityArePreservedForV2_0() {
         assertEquals("jitu62036-design", BuildConfig.UPDATE_GITHUB_OWNER)
         assertEquals("jitu62036-design/JitPlayer", BuildConfig.UPDATE_GITHUB_REPO)
         assertEquals("com.aistudio.auraplay.vqkrmx", BuildConfig.APPLICATION_ID)
-        assertEquals(10, BuildConfig.VERSION_CODE)
-        assertEquals("1.9", BuildConfig.VERSION_NAME)
-        assertEquals("v1.9", BuildConfig.RELEASE_TAG)
+        assertEquals(11, BuildConfig.VERSION_CODE)
+        assertEquals("2.0", BuildConfig.VERSION_NAME)
+        assertEquals("v2.0", BuildConfig.RELEASE_TAG)
     }
 
     @Test
@@ -51,24 +51,26 @@ class UpdateCheckerTest {
         val releaseV1_7 = releaseWith(tag = "v1.7")
         val releaseV1_8 = releaseWith(tag = "v1.8")
         val releaseV1_9 = releaseWith(tag = "v1.9")
+        val releaseV2_0 = releaseWith(tag = "v2.0")
         val releaseV1_1 = releaseWith(tag = "v1.1")
 
         // Users on 1.1 (versionCode 2) must detect v1.2 as a newer official release
         assertTrue(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_2, installedVersionCode = 2, installedVersionName = "1.1"))
 
-        // Users on 1.8 (versionCode 9) must see v1.8 and older as up-to-date and v1.9 as newer
-        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_2, installedVersionCode = 9, installedVersionName = "1.8"))
-        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_3, installedVersionCode = 9, installedVersionName = "1.8"))
-        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_4, installedVersionCode = 9, installedVersionName = "1.8"))
-        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_5, installedVersionCode = 9, installedVersionName = "1.8"))
-        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_6, installedVersionCode = 9, installedVersionName = "1.8"))
-        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_7, installedVersionCode = 9, installedVersionName = "1.8"))
-        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_8, installedVersionCode = 9, installedVersionName = "1.8"))
-        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_1, installedVersionCode = 9, installedVersionName = "1.8"))
-        assertTrue(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_9, installedVersionCode = 9, installedVersionName = "1.8"))
-
-        // Users already on 1.9 (versionCode 10) must see v1.9 as up-to-date
+        // Users on 1.9 (versionCode 10) must see v1.9 and older as up-to-date and v2.0 as newer
+        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_2, installedVersionCode = 10, installedVersionName = "1.9"))
+        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_3, installedVersionCode = 10, installedVersionName = "1.9"))
+        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_4, installedVersionCode = 10, installedVersionName = "1.9"))
+        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_5, installedVersionCode = 10, installedVersionName = "1.9"))
+        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_6, installedVersionCode = 10, installedVersionName = "1.9"))
+        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_7, installedVersionCode = 10, installedVersionName = "1.9"))
+        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_8, installedVersionCode = 10, installedVersionName = "1.9"))
         assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_9, installedVersionCode = 10, installedVersionName = "1.9"))
+        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV1_1, installedVersionCode = 10, installedVersionName = "1.9"))
+        assertTrue(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV2_0, installedVersionCode = 10, installedVersionName = "1.9"))
+
+        // Users already on 2.0 (versionCode 11) must see v2.0 as up-to-date
+        assertFalse(GitHubReleaseUpdater.evaluateReleaseNewer(releaseV2_0, installedVersionCode = 11, installedVersionName = "2.0"))
 
         val actionsRun6 = releaseWith(tag = "debug-apk-build-6-1")
         val actionsRun5 = releaseWith(tag = "debug-apk-build-5-1")

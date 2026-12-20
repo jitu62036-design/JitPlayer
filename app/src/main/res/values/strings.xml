@@ -133,6 +133,11 @@
     <string name="dynamic_artwork_colors">Dynamic Artwork Colors</string>
     <string name="dynamic_artwork_colors_desc">Match the audio player and mini player theme to the current song\'s album artwork</string>
     <string name="shuffle">Shuffle</string>
+    <string name="speed_short">Speed</string>
+    <string name="up_next">Up Next</string>
+    <string name="volume_label">Volume</string>
+    <string name="mute">Mute</string>
+    <string name="unmute">Unmute</string>
     <string name="song_details">Song Details</string>
     <string name="settings_about">About JitPlay</string>
     <string name="installed_version_label">Version</string>

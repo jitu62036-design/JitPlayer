@@ -180,10 +180,18 @@ fun SpeedSelectorSheet(
     currentSpeed: Float,
     onSelectSpeed: (Float) -> Unit,
     onDismiss: () -> Unit,
-    accentColor: Color = CyanPrimary
+    accentColor: Color = CyanPrimary,
+    containerColor: Color = Color.Unspecified,
+    contentColor: Color = Color.Unspecified
 ) {
     val presets = listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f, 4.0f)
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    val resolvedContainer = if (containerColor != Color.Unspecified) containerColor else MaterialTheme.colorScheme.surfaceContainerLow
+    val resolvedContent = if (contentColor != Color.Unspecified) contentColor else MaterialTheme.colorScheme.onSurface
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = resolvedContainer,
+        contentColor = resolvedContent
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -195,7 +203,8 @@ fun SpeedSelectorSheet(
                 Icon(Icons.Default.Speed, contentDescription = null, tint = accentColor)
                 Text(
                     "${stringResource(R.string.playback_speed)} • ${String.format(Locale.US, "%.2fx", currentSpeed)}",
-                    style = MaterialTheme.typography.titleLarge
+                    style = MaterialTheme.typography.titleLarge,
+                    color = resolvedContent
                 )
             }
             Slider(
@@ -223,7 +232,8 @@ fun SpeedSelectorSheet(
                         label = { Text("${preset}x") },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = accentColor.copy(alpha = 0.20f),
-                            selectedLabelColor = accentColor
+                            selectedLabelColor = accentColor,
+                            labelColor = resolvedContent
                         )
                     )
                 }

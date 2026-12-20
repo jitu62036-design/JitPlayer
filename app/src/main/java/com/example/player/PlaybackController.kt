@@ -94,7 +94,8 @@ data class PlaybackUiState(
     val sleepAfterCurrentTrack: Boolean = false,
     val errorMessage: String? = null,
     val isBackgroundAudioMode: Boolean = false,
-    val holdGestureMode: HoldGestureMode = HoldGestureMode.NONE
+    val holdGestureMode: HoldGestureMode = HoldGestureMode.NONE,
+    val nextItem: MediaItemModel? = null
 )
 
 enum class HoldGestureMode {
@@ -364,7 +365,8 @@ class PlaybackController(
                         durationMs = nextModel.durationMs,
                         externalSubtitleName = null,
                         activeSubtitleText = "",
-                        errorMessage = null
+                        errorMessage = null,
+                        nextItem = computeNextItem(queue, idx, it.shuffleEnabled, it.repeatMode)
                     )
                 }
                 refreshTracks()
@@ -513,7 +515,8 @@ class PlaybackController(
                     externalSubtitleName = null,
                     activeSubtitleText = "",
                     errorMessage = null,
-                    isBackgroundAudioMode = startAsBackgroundAudio || item.mediaType == MediaType.AUDIO
+                    isBackgroundAudioMode = startAsBackgroundAudio || item.mediaType == MediaType.AUDIO,
+                    nextItem = computeNextItem(effectiveQueue, startIndex, it.shuffleEnabled, it.repeatMode)
                 )
             }
             ensureProgressTickerRunning()
@@ -883,7 +886,12 @@ class PlaybackController(
     fun toggleShuffle() {
         val next = !_uiState.value.shuffleEnabled
         runCatching { exoPlayer?.shuffleModeEnabled = next }
-        _uiState.update { it.copy(shuffleEnabled = next) }
+        _uiState.update {
+            it.copy(
+                shuffleEnabled = next,
+                nextItem = computeNextItem(it.queue, it.currentQueueIndex, next, it.repeatMode)
+            )
+        }
     }
 
     fun cycleRepeatMode() {
@@ -893,7 +901,45 @@ class PlaybackController(
             RepeatModeState.ONE -> RepeatModeState.OFF
         }
         runCatching { exoPlayer?.repeatMode = toMedia3RepeatMode(next) }
-        _uiState.update { it.copy(repeatMode = next) }
+        _uiState.update {
+            it.copy(
+                repeatMode = next,
+                nextItem = computeNextItem(it.queue, it.currentQueueIndex, it.shuffleEnabled, next)
+            )
+        }
+    }
+
+    private fun computeNextItem(
+        queue: List<MediaItemModel>,
+        currentIndex: Int,
+        shuffleEnabled: Boolean,
+        repeatMode: RepeatModeState
+    ): MediaItemModel? {
+        if (queue.size <= 1 || currentIndex !in queue.indices) return null
+        val playerNextIdx = runCatching {
+            val player = exoPlayer ?: return@runCatching C.INDEX_UNSET
+            if (player.mediaItemCount != queue.size || player.currentTimeline.isEmpty) {
+                return@runCatching C.INDEX_UNSET
+            }
+            val nextWindow = player.nextMediaItemIndex
+            if (nextWindow != C.INDEX_UNSET && nextWindow in queue.indices && nextWindow != currentIndex) {
+                nextWindow
+            } else {
+                C.INDEX_UNSET
+            }
+        }.getOrDefault(C.INDEX_UNSET)
+
+        val resolvedIdx = if (playerNextIdx != C.INDEX_UNSET) {
+            playerNextIdx
+        } else {
+            resolveNextQueueIndex(
+                queueSize = queue.size,
+                currentIndex = currentIndex,
+                repeatMode = repeatMode,
+                shuffleEnabled = shuffleEnabled
+            )
+        }
+        return resolvedIdx?.let { queue.getOrNull(it) }
     }
 
     fun setBackgroundAudioMode(enabled: Boolean) {
@@ -1321,6 +1367,17 @@ class PlaybackController(
             } else {
                 currentPosMs.coerceAtLeast(0L)
             }
+        }
+
+        internal fun resolveNextQueueIndex(
+            queueSize: Int,
+            currentIndex: Int,
+            repeatMode: RepeatModeState,
+            shuffleEnabled: Boolean = false
+        ): Int? {
+            if (queueSize <= 1 || currentIndex !in 0 until queueSize) return null
+            if (currentIndex + 1 < queueSize) return currentIndex + 1
+            return if (repeatMode == RepeatModeState.ALL) 0 else null
         }
 
         internal fun nextFallbackDecoder(current: DecoderMode): DecoderMode? = when (current) {
