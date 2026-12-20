@@ -73,6 +73,46 @@ object ArtworkPaletteExtractor {
         synchronized(cache) { cache.evictAll() }
     }
 
+    /**
+     * Builds a contrast-verified AMOLED-black fallback palette from the user's selected default
+     * accent color when album artwork is unavailable or Dynamic Artwork Colors is disabled.
+     */
+    fun fromAccentColor(accent: Color): ArtworkColorPalette {
+        val argb = accent.toArgb()
+        val hsl = FloatArray(3)
+        rgbToHsl((argb ushr 16) and 0xFF, (argb ushr 8) and 0xFF, argb and 0xFF, hsl)
+        val hue = if (hsl[1] < 0.05f) 217f else hsl[0]
+        val sat = hsl[1].coerceIn(0.45f, 0.92f)
+        val compHue = (hue + 34f) % 360f
+
+        var resolvedAccent = hslToColor(hue, sat, hsl[2].coerceIn(0.58f, 0.72f))
+        while (contrastRatio(Color.Black, resolvedAccent) < 4.5 && hsl[2] < 0.88f) {
+            hsl[2] = (hsl[2] + 0.04f).coerceAtMost(0.90f)
+            resolvedAccent = hslToColor(hue, sat, hsl[2])
+        }
+        val compAccent = hslToColor(compHue, (sat * 0.90f).coerceIn(0.42f, 0.86f), 0.70f)
+        val bgTop = hslToColor(hue, (sat * 0.50f).coerceIn(0.14f, 0.36f), 0.075f)
+        val bgMid = hslToColor(blendHue(hue, compHue, 0.2f), (sat * 0.38f).coerceIn(0.08f, 0.24f), 0.025f)
+        val elevated = hslToColor(hue, (sat * 0.38f).coerceIn(0.10f, 0.26f), 0.095f)
+        val miniStart = hslToColor(hue, (sat * 0.48f).coerceIn(0.12f, 0.34f), 0.12f)
+        val miniEnd = hslToColor(compHue, (sat * 0.36f).coerceIn(0.08f, 0.26f), 0.06f)
+        val secondaryContent = hslToColor(hue, (sat * 0.18f).coerceIn(0.05f, 0.16f), 0.78f)
+
+        return ArtworkColorPalette(
+            backgroundTop = bgTop,
+            backgroundMid = bgMid,
+            backgroundBottom = Color.Black,
+            surfaceElevated = elevated,
+            containerColor = miniStart,
+            containerEndColor = miniEnd,
+            accentColor = resolvedAccent,
+            complementaryAccent = compAccent,
+            contentColor = Color.White,
+            secondaryContentColor = secondaryContent,
+            isArtworkDerived = false
+        )
+    }
+
     fun extractFromBitmap(bitmap: Bitmap): ArtworkColorPalette {
         val sampleSize = 28
         val scaled = if (bitmap.width > sampleSize || bitmap.height > sampleSize) {
@@ -254,15 +294,11 @@ object ArtworkPaletteExtractor {
 
         val backgroundMid = hslToColor(
             hue = blendHue(dominantHue, complementaryHue, 0.22f),
-            saturation = (bgSat * 0.85f).coerceIn(0.16f, 0.56f),
-            lightness = (topLightness * 0.62f).coerceIn(0.06f, 0.14f)
+            saturation = (bgSat * 0.82f).coerceIn(0.14f, 0.50f),
+            lightness = (topLightness * 0.36f).coerceIn(0.025f, 0.065f)
         )
 
-        val backgroundBottom = hslToColor(
-            hue = dominantHue,
-            saturation = (bgSat * 0.65f).coerceIn(0.10f, 0.42f),
-            lightness = 0.045f
-        )
+        val backgroundBottom = Color.Black
 
         val surfaceElevated = hslToColor(
             hue = dominantHue,

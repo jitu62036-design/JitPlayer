@@ -29,23 +29,27 @@ import kotlinx.coroutines.withContext
 @Composable
 fun rememberSynchronizedArtworkPalette(
     item: MediaItemModel?,
-    dynamicArtworkColorsEnabled: Boolean
+    dynamicArtworkColorsEnabled: Boolean,
+    defaultAccentColor: Color = ArtworkColorPalette.AmoledDefault.accentColor
 ): ArtworkColorPalette {
     val context = LocalContext.current
     val cacheKey = if (item != null) "${item.uri}|${item.albumArtUri.orEmpty()}" else ""
+    val fallbackPalette = remember(defaultAccentColor) {
+        ArtworkPaletteExtractor.fromAccentColor(defaultAccentColor)
+    }
 
-    var targetPalette by remember(cacheKey, dynamicArtworkColorsEnabled) {
+    var targetPalette by remember(cacheKey, dynamicArtworkColorsEnabled, fallbackPalette) {
         val initial = if (!dynamicArtworkColorsEnabled || item == null) {
-            ArtworkColorPalette.AmoledDefault
+            fallbackPalette
         } else {
-            ArtworkPaletteExtractor.getCached(cacheKey) ?: ArtworkColorPalette.AmoledDefault
+            ArtworkPaletteExtractor.getCached(cacheKey) ?: fallbackPalette
         }
         mutableStateOf(initial)
     }
 
-    LaunchedEffect(cacheKey, dynamicArtworkColorsEnabled) {
+    LaunchedEffect(cacheKey, dynamicArtworkColorsEnabled, fallbackPalette) {
         if (!dynamicArtworkColorsEnabled || item == null) {
-            targetPalette = ArtworkColorPalette.AmoledDefault
+            targetPalette = fallbackPalette
             return@LaunchedEffect
         }
 
@@ -63,18 +67,20 @@ fun rememberSynchronizedArtworkPalette(
                     uri = item.uri,
                     mediaType = item.mediaType,
                     albumArtUri = item.albumArtUri,
-                    widthPx = if (isVideo) 640 else 240,
-                    heightPx = if (isVideo) 360 else 240
+                    widthPx = if (isVideo) 640 else 280,
+                    heightPx = if (isVideo) 360 else 280
                 )
             )
             if (bitmap != null) {
-                ArtworkPaletteExtractor.extractFromBitmap(bitmap)
+                ArtworkPaletteExtractor.extractFromBitmap(bitmap).takeIf { it.isArtworkDerived } ?: fallbackPalette
             } else {
-                ArtworkColorPalette.AmoledDefault
+                fallbackPalette
             }
         }
 
-        ArtworkPaletteExtractor.putCached(cacheKey, extracted)
+        if (extracted.isArtworkDerived) {
+            ArtworkPaletteExtractor.putCached(cacheKey, extracted)
+        }
         targetPalette = extracted
     }
 

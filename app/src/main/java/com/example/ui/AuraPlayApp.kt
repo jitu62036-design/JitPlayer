@@ -157,7 +157,8 @@ private fun AuraPlayRootContent(
 
     val artworkPalette = rememberSynchronizedArtworkPalette(
         item = playbackSnapshot.currentItem,
-        dynamicArtworkColorsEnabled = settings.dynamicArtworkColors
+        dynamicArtworkColorsEnabled = settings.dynamicArtworkColors,
+        defaultAccentColor = settings.accentPreset.swatchColor
     )
 
     var activePlayer by remember { mutableStateOf(ActiveFullScreenPlayer.NONE) }

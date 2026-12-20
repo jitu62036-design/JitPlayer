@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -18,7 +19,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -67,9 +67,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -86,6 +91,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.PlaylistEntity
 import com.example.data.model.MediaItemModel
+import com.example.data.model.MediaType
 import com.example.data.model.RepeatModeState
 import com.example.player.PlaybackController
 import com.example.ui.components.AddToPlaylistDialog
@@ -207,26 +213,55 @@ fun AudioPlayerScreen(
 
     val item = uiState.currentItem
     val nextItem = uiState.nextItem
-    val fullScreenGradient = remember(
+
+    // Track natural artwork aspect ratio per track to eliminate vertical letterboxing
+    val defaultAspectRatio = if (item?.mediaType == MediaType.VIDEO) 16f / 9f else 1f
+    var resolvedAspectRatio by remember(item?.uri, item?.albumArtUri) {
+        mutableFloatStateOf(defaultAspectRatio)
+    }
+    val animatedAspectRatio by animateFloatAsState(
+        targetValue = resolvedAspectRatio.coerceIn(0.80f, 1.85f),
+        animationSpec = tween(durationMillis = 260),
+        label = "audio_artwork_aspect_ratio"
+    )
+
+    val amoledAmbientBrush = remember(
         palette.backgroundTop,
         palette.backgroundMid,
-        palette.backgroundBottom
+        palette.accentColor,
+        palette.complementaryAccent
     ) {
         Brush.verticalGradient(
             colorStops = arrayOf(
-                0.0f to palette.backgroundTop,
-                0.48f to palette.backgroundMid,
-                1.0f to palette.backgroundBottom
+                0.0f to lerp(palette.backgroundTop, palette.accentColor, 0.08f),
+                0.34f to palette.backgroundMid,
+                0.70f to Color.Black,
+                1.0f to Color.Black
             )
         )
     }
+    val artworkBorderBrush = remember(palette.accentColor, palette.complementaryAccent) {
+        Brush.linearGradient(
+            colors = listOf(
+                palette.accentColor.copy(alpha = 0.72f),
+                palette.complementaryAccent.copy(alpha = 0.52f),
+                palette.accentColor.copy(alpha = 0.34f)
+            )
+        )
+    }
+    val controlAccentTint = lerp(palette.contentColor, palette.accentColor, 0.24f)
+    val playRingBrush = remember(palette.accentColor, palette.complementaryAccent) {
+        Brush.linearGradient(
+            colors = listOf(palette.accentColor, palette.complementaryAccent)
+        )
+    }
 
-    // Dedicated, 100% opaque full-screen container that completely conceals the Home screen beneath
+    // Dedicated, 100% opaque full-screen AMOLED container that completely conceals Home beneath
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .background(fullScreenGradient)
+            .background(amoledAmbientBrush)
             .clickable(
                 indication = null,
                 interactionSource = remember { MutableInteractionSource() },
@@ -244,22 +279,36 @@ fun AudioPlayerScreen(
         ) {
             val isCompactHeight = maxHeight < 700.dp
             val isTallHeight = maxHeight >= 800.dp
-            val horizontalPad = if (maxWidth < 360.dp) 16.dp else 22.dp
+            val horizontalPad = if (maxWidth < 360.dp) 14.dp else 20.dp
+            val availableWidth = (maxWidth - horizontalPad * 2).coerceAtLeast(180.dp)
             val hasNext = nextItem != null
 
-            // Dynamically fit artwork & spacing cleanly into available height with no dead space
-            val artworkMaxSize = when {
-                isCompactHeight && hasNext -> (maxHeight * 0.28f).coerceIn(136.dp, 220.dp)
-                isCompactHeight -> (maxHeight * 0.34f).coerceIn(156.dp, 240.dp)
-                isTallHeight && hasNext -> (maxHeight * 0.37f).coerceIn(260.dp, 350.dp)
-                hasNext -> (maxHeight * 0.34f).coerceIn(220.dp, 310.dp)
-                else -> (maxHeight * 0.40f).coerceIn(240.dp, 360.dp)
+            // Cap artwork height smartly so every control fits cleanly with zero dead gaps
+            val artworkMaxHeight = when {
+                isCompactHeight && hasNext -> (maxHeight * 0.28f).coerceIn(140.dp, 205.dp)
+                isCompactHeight -> (maxHeight * 0.36f).coerceIn(160.dp, 240.dp)
+                isTallHeight && hasNext -> (maxHeight * 0.36f).coerceIn(220.dp, 310.dp)
+                hasNext -> (maxHeight * 0.33f).coerceIn(195.dp, 275.dp)
+                else -> (maxHeight * 0.40f).coerceIn(230.dp, 340.dp)
             }
-            val sectionGap = when {
-                isCompactHeight -> 10.dp
-                isTallHeight -> 18.dp
-                else -> 14.dp
+            val idealHeightForFullWidth = availableWidth / animatedAspectRatio
+            val artworkWidth = if (idealHeightForFullWidth <= artworkMaxHeight) {
+                availableWidth
+            } else {
+                (artworkMaxHeight * animatedAspectRatio).coerceAtMost(availableWidth)
             }
+            val artworkHeight = if (idealHeightForFullWidth <= artworkMaxHeight) {
+                idealHeightForFullWidth.coerceAtLeast(120.dp)
+            } else {
+                artworkMaxHeight
+            }
+
+            val artworkToInfoGap = if (isCompactHeight) 10.dp else 16.dp
+            val infoToSeekGap = if (isCompactHeight) 4.dp else 8.dp
+            val seekToControlsGap = if (isCompactHeight) 4.dp else 6.dp
+            val controlsToQuickGap = if (isCompactHeight) 8.dp else 12.dp
+            val bottomSectionGap = if (isCompactHeight) 8.dp else 10.dp
+            val artworkShape = RoundedCornerShape(22.dp)
             val currentVolumeController by rememberUpdatedState(volumeController)
 
             Column(
@@ -269,12 +318,12 @@ fun AudioPlayerScreen(
                     .padding(horizontal = horizontalPad),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Top Navigation Bar (swipe down anywhere on header to minimize)
+                // 1. Top Navigation Bar (minimize, favorite, three-dot menu)
                 var dragAccumulator by remember { mutableFloatStateOf(0f) }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = if (isCompactHeight) 2.dp else 6.dp, bottom = if (isCompactHeight) 2.dp else 4.dp)
+                        .padding(top = 2.dp, bottom = if (isCompactHeight) 0.dp else 4.dp)
                         .pointerInput(Unit) {
                             detectVerticalDragGestures(
                                 onDragStart = { dragAccumulator = 0f },
@@ -308,7 +357,11 @@ fun AudioPlayerScreen(
                         Icon(
                             imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             contentDescription = stringResource(R.string.favorite),
-                            tint = if (isFavorite) palette.accentColor else palette.contentColor.copy(alpha = 0.88f),
+                            tint = if (isFavorite) {
+                                palette.accentColor
+                            } else {
+                                lerp(palette.contentColor, palette.accentColor, 0.14f).copy(alpha = 0.88f)
+                            },
                             modifier = Modifier.size(24.dp)
                         )
                     }
@@ -326,16 +379,44 @@ fun AudioPlayerScreen(
                     }
                 }
 
-                Spacer(Modifier.height(if (isCompactHeight) 4.dp else 10.dp))
+                Spacer(Modifier.height(if (isCompactHeight) 4.dp else 8.dp))
 
-                // Large Album Artwork with vertical swipe-based volume adjustment synced to volume slider
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = palette.surfaceElevated.copy(alpha = 0.72f),
-                    shadowElevation = 22.dp,
+                // 2. Adaptive Album Artwork with subtle dynamic gradient border & soft ambient glow
+                Box(
                     modifier = Modifier
-                        .size(artworkMaxSize)
-                        .aspectRatio(1f)
+                        .width(artworkWidth)
+                        .height(artworkHeight)
+                        .drawBehind {
+                            val cornerPx = 22.dp.toPx()
+                            val glowSpreadOuter = 20.dp.toPx()
+                            val glowSpreadInner = 8.dp.toPx()
+
+                            // Soft outer ambient wash matching extracted dominant & complementary colors
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        palette.accentColor.copy(alpha = 0.24f),
+                                        palette.complementaryAccent.copy(alpha = 0.10f),
+                                        Color.Transparent
+                                    ),
+                                    center = Offset(size.width * 0.5f, size.height * 0.52f),
+                                    radius = size.maxDimension * 0.72f + glowSpreadOuter
+                                ),
+                                radius = size.maxDimension * 0.72f + glowSpreadOuter,
+                                center = Offset(size.width * 0.5f, size.height * 0.52f)
+                            )
+                            drawRoundRect(
+                                brush = Brush.linearGradient(
+                                    colors = listOf(
+                                        palette.accentColor.copy(alpha = 0.18f),
+                                        palette.complementaryAccent.copy(alpha = 0.12f)
+                                    )
+                                ),
+                                topLeft = Offset(-glowSpreadInner, -glowSpreadInner),
+                                size = Size(size.width + glowSpreadInner * 2f, size.height + glowSpreadInner * 2f),
+                                cornerRadius = CornerRadius(cornerPx + glowSpreadInner, cornerPx + glowSpreadInner)
+                            )
+                        }
                         .onSizeChanged { artworkHeightPx = it.height.coerceAtLeast(1) }
                         .pointerInput(Unit) {
                             detectVerticalDragGestures(
@@ -360,86 +441,101 @@ fun AudioPlayerScreen(
                                 }
                             )
                         }
-                        .testTag("audio_album_artwork")
+                        .testTag("audio_album_artwork"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        if (item != null) {
-                            MediaThumbnail(
-                                item = item,
-                                cornerRadius = 24.dp,
-                                requestWidthPx = 1080,
-                                requestHeightPx = 1080,
-                                contentScale = ContentScale.Fit,
-                                useDefaultArtworkImageFallback = true,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Image(
-                                painter = painterResource(R.drawable.img_default_audio_art_1797374224652),
-                                contentDescription = "Default artwork",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-
-                        // Translucent volume feedback overlay during artwork swipe
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = showArtworkVolumeHud,
-                            enter = fadeIn(tween(120)),
-                            exit = fadeOut(tween(240)),
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = 14.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(Color.Black.copy(alpha = 0.72f))
-                                    .border(1.dp, palette.accentColor.copy(alpha = 0.50f), RoundedCornerShape(50))
-                                    .padding(horizontal = 14.dp, vertical = 8.dp)
-                                    .testTag("audio_artwork_volume_hud"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (volumeController.isMuted) {
-                                        Icons.AutoMirrored.Rounded.VolumeOff
-                                    } else {
-                                        Icons.AutoMirrored.Rounded.VolumeUp
+                    Surface(
+                        shape = artworkShape,
+                        color = palette.surfaceElevated.copy(alpha = 0.65f),
+                        shadowElevation = 18.dp,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .border(width = 1.5.dp, brush = artworkBorderBrush, shape = artworkShape)
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            if (item != null) {
+                                MediaThumbnail(
+                                    item = item,
+                                    cornerRadius = 22.dp,
+                                    requestWidthPx = 1080,
+                                    requestHeightPx = 1080,
+                                    contentScale = ContentScale.Crop,
+                                    useDefaultArtworkImageFallback = true,
+                                    onAspectRatioResolved = { ratio ->
+                                        if (ratio.isFinite() && ratio > 0.1f) {
+                                            resolvedAspectRatio = ratio.coerceIn(0.80f, 1.85f)
+                                        }
                                     },
-                                    contentDescription = null,
-                                    tint = palette.accentColor,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.fillMaxSize()
                                 )
-                                LinearProgressIndicator(
-                                    progress = { volumeController.volumeFraction },
-                                    color = palette.accentColor,
-                                    trackColor = Color.White.copy(alpha = 0.24f),
-                                    strokeCap = StrokeCap.Round,
+                            } else {
+                                Image(
+                                    painter = painterResource(R.drawable.img_default_audio_art_1797374224652),
+                                    contentDescription = "Default artwork",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+
+                            // Translucent volume feedback overlay during artwork vertical swipe
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = showArtworkVolumeHud,
+                                enter = fadeIn(tween(120)),
+                                exit = fadeOut(tween(240)),
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 12.dp)
+                            ) {
+                                Row(
                                     modifier = Modifier
-                                        .width(76.dp)
-                                        .height(4.dp)
-                                )
-                                Text(
-                                    text = "${volumeController.volumePercent}%",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = Color.White
-                                )
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color.Black.copy(alpha = 0.74f))
+                                        .border(1.dp, palette.accentColor.copy(alpha = 0.56f), RoundedCornerShape(50))
+                                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                                        .testTag("audio_artwork_volume_hud"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (volumeController.isMuted) {
+                                            Icons.AutoMirrored.Rounded.VolumeOff
+                                        } else {
+                                            Icons.AutoMirrored.Rounded.VolumeUp
+                                        },
+                                        contentDescription = null,
+                                        tint = palette.accentColor,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    LinearProgressIndicator(
+                                        progress = { volumeController.volumeFraction },
+                                        color = palette.accentColor,
+                                        trackColor = Color.White.copy(alpha = 0.24f),
+                                        strokeCap = StrokeCap.Round,
+                                        modifier = Modifier
+                                            .width(76.dp)
+                                            .height(4.dp)
+                                    )
+                                    Text(
+                                        text = "${volumeController.volumePercent}%",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = Color.White
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                Spacer(Modifier.height(if (isCompactHeight) 14.dp else 22.dp))
+                Spacer(Modifier.height(artworkToInfoGap))
 
-                // Song Information + Equalizer wave icon on the right
+                // 3. Song Title, Artist Name & Equalizer Icon
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
                             text = item?.title ?: "Nothing Playing",
@@ -485,15 +581,15 @@ fun AudioPlayerScreen(
                         Icon(
                             imageVector = Icons.Rounded.GraphicEq,
                             contentDescription = stringResource(R.string.equalizer),
-                            tint = if (eqState.enabled) palette.accentColor else palette.contentColor.copy(alpha = 0.85f),
+                            tint = if (eqState.enabled) palette.accentColor else controlAccentTint,
                             modifier = Modifier.size(26.dp)
                         )
                     }
                 }
 
-                Spacer(Modifier.height(sectionGap))
+                Spacer(Modifier.height(infoToSeekGap))
 
-                // Thin Minimal Seek Bar + timestamps isolated to prevent full-screen tick recompositions
+                // 4. Playback Seekbar with elapsed and total duration
                 AudioSeekSection(
                     controller = controller,
                     itemUri = item?.uri,
@@ -502,10 +598,10 @@ fun AudioPlayerScreen(
                     palette = palette
                 )
 
-                Spacer(Modifier.height(if (isCompactHeight) 8.dp else 14.dp))
+                Spacer(Modifier.height(seekToControlsGap))
 
-                // Five Horizontal Playback Controls:
-                // Repeat | Previous | Large Circular Outlined Play/Pause | Next | Playback Queue
+                // 5. Main Playback Controls (moved closer to seekbar)
+                // Order: Repeat | Previous Track | Play/Pause | Next Track | Playback Queue
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -526,7 +622,11 @@ fun AudioPlayerScreen(
                                     Icons.Rounded.Repeat
                                 },
                                 contentDescription = "Repeat",
-                                tint = if (repeatActive) palette.accentColor else palette.contentColor.copy(alpha = 0.72f),
+                                tint = if (repeatActive) {
+                                    palette.accentColor
+                                } else {
+                                    lerp(palette.secondaryContentColor, palette.accentColor, 0.22f)
+                                },
                                 modifier = Modifier.size(24.dp)
                             )
                         }
@@ -550,20 +650,39 @@ fun AudioPlayerScreen(
                         Icon(
                             imageVector = Icons.Rounded.SkipPrevious,
                             contentDescription = "Previous track",
-                            tint = palette.contentColor,
+                            tint = controlAccentTint,
                             modifier = Modifier.size(34.dp)
                         )
                     }
 
-                    val playButtonSize = if (isCompactHeight) 64.dp else 72.dp
+                    val playButtonSize = if (isCompactHeight) 62.dp else 70.dp
                     Box(
                         modifier = Modifier
                             .size(playButtonSize)
+                            .drawBehind {
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(
+                                            palette.accentColor.copy(alpha = 0.28f),
+                                            palette.complementaryAccent.copy(alpha = 0.10f),
+                                            Color.Transparent
+                                        )
+                                    ),
+                                    radius = size.maxDimension * 0.78f
+                                )
+                            }
                             .clip(CircleShape)
-                            .background(palette.accentColor.copy(alpha = 0.16f))
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(
+                                        palette.accentColor.copy(alpha = 0.20f),
+                                        palette.complementaryAccent.copy(alpha = 0.12f)
+                                    )
+                                )
+                            )
                             .border(
                                 width = 2.dp,
-                                color = palette.accentColor,
+                                brush = playRingBrush,
                                 shape = CircleShape
                             )
                             .clickable { controller.togglePlayPause() }
@@ -587,7 +706,7 @@ fun AudioPlayerScreen(
                         Icon(
                             imageVector = Icons.Rounded.SkipNext,
                             contentDescription = "Next track",
-                            tint = palette.contentColor,
+                            tint = controlAccentTint,
                             modifier = Modifier.size(34.dp)
                         )
                     }
@@ -601,20 +720,21 @@ fun AudioPlayerScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
                             contentDescription = "Playback queue",
-                            tint = palette.contentColor.copy(alpha = 0.86f),
+                            tint = controlAccentTint,
                             modifier = Modifier.size(25.dp)
                         )
                     }
                 }
 
-                // Distribute remaining empty space cleanly on standard/tall phones
+                // Distribute remaining space gently without leaving dead voids
                 if (!isCompactHeight) {
-                    Spacer(Modifier.weight(1f))
+                    Spacer(Modifier.weight(1f, fill = true))
+                    Spacer(Modifier.height(controlsToQuickGap))
                 } else {
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(controlsToQuickGap))
                 }
 
-                // 1. Quick Audio Controls Row: Shuffle | Equalizer | Sleep Timer | Speed
+                // 6. Quick Audio Controls: Shuffle | Equalizer | Sleep Timer | Speed
                 AudioQuickControlsRow(
                     shuffleEnabled = uiState.shuffleEnabled,
                     equalizerEnabled = eqState.enabled,
@@ -629,23 +749,14 @@ fun AudioPlayerScreen(
                     onOpenSpeed = { showSpeedSheet = true }
                 )
 
-                Spacer(Modifier.height(if (isCompactHeight) 10.dp else 12.dp))
-
-                // 2. Synchronized Media Volume Slider
-                AudioVolumeSliderCard(
-                    volumeController = volumeController,
-                    palette = palette,
-                    compact = isCompactHeight
-                )
-
-                // 3. Compact Up Next Card (auto-hides when no upcoming track is available)
+                // 7. Up Next Card (directly below Quick Audio Controls and ABOVE Volume Slider)
                 AnimatedVisibility(
                     visible = nextItem != null,
                     enter = fadeIn(tween(180)),
                     exit = fadeOut(tween(150))
                 ) {
                     Column {
-                        Spacer(Modifier.height(if (isCompactHeight) 10.dp else 12.dp))
+                        Spacer(Modifier.height(bottomSectionGap))
                         if (nextItem != null) {
                             UpNextCard(
                                 nextItem = nextItem,
@@ -657,7 +768,16 @@ fun AudioPlayerScreen(
                     }
                 }
 
-                Spacer(Modifier.height(if (isCompactHeight) 12.dp else 16.dp))
+                Spacer(Modifier.height(bottomSectionGap))
+
+                // 8. Media Volume Slider (at bottom, below Up Next Card)
+                AudioVolumeSliderCard(
+                    volumeController = volumeController,
+                    palette = palette,
+                    compact = isCompactHeight
+                )
+
+                Spacer(Modifier.height(if (isCompactHeight) 10.dp else 14.dp))
             }
         }
     }
@@ -813,8 +933,10 @@ private fun AudioSeekSection(
             progress = progressFraction,
             enabled = effectiveDurationMs > 0L,
             activeColor = palette.accentColor,
+            activeEndColor = palette.complementaryAccent,
             inactiveColor = palette.contentColor.copy(alpha = 0.22f),
             thumbColor = palette.contentColor,
+            thumbRingColor = palette.accentColor,
             onValueChange = { frac ->
                 if (effectiveDurationMs > 0L) {
                     isSeeking = true

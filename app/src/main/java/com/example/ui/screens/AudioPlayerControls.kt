@@ -56,8 +56,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
@@ -297,50 +299,63 @@ private fun QuickControlTile(
     textIcon: String? = null
 ) {
     val shape = RoundedCornerShape(16.dp)
-    val bgColor by animateColorAsState(
+    val bgStartColor by animateColorAsState(
         targetValue = if (active) {
-            palette.accentColor.copy(alpha = 0.22f)
+            palette.accentColor.copy(alpha = 0.24f)
         } else {
-            palette.surfaceElevated.copy(alpha = 0.72f)
+            lerp(palette.surfaceElevated, palette.accentColor, 0.08f).copy(alpha = 0.72f)
         },
-        animationSpec = tween(200),
-        label = "quick_bg_$testTag"
+        animationSpec = tween(220),
+        label = "quick_bg_start_$testTag"
+    )
+    val bgEndColor by animateColorAsState(
+        targetValue = if (active) {
+            palette.complementaryAccent.copy(alpha = 0.14f)
+        } else {
+            palette.surfaceElevated.copy(alpha = 0.56f)
+        },
+        animationSpec = tween(220),
+        label = "quick_bg_end_$testTag"
     )
     val borderColor by animateColorAsState(
         targetValue = if (active) {
-            palette.accentColor.copy(alpha = 0.78f)
+            palette.accentColor.copy(alpha = 0.85f)
         } else {
-            palette.contentColor.copy(alpha = 0.08f)
+            palette.accentColor.copy(alpha = 0.18f)
         },
-        animationSpec = tween(200),
+        animationSpec = tween(220),
         label = "quick_border_$testTag"
     )
     val fgColor by animateColorAsState(
         targetValue = if (active) {
             palette.contentColor
         } else {
-            palette.contentColor.copy(alpha = 0.88f)
+            lerp(palette.secondaryContentColor, palette.contentColor, 0.45f)
         },
-        animationSpec = tween(200),
+        animationSpec = tween(220),
         label = "quick_fg_$testTag"
     )
     val iconTint by animateColorAsState(
-        targetValue = if (active) palette.accentColor else palette.contentColor.copy(alpha = 0.90f),
-        animationSpec = tween(200),
+        targetValue = if (active) {
+            palette.accentColor
+        } else {
+            lerp(palette.contentColor, palette.accentColor, 0.28f)
+        },
+        animationSpec = tween(220),
         label = "quick_icon_$testTag"
     )
 
     Column(
         modifier = modifier
-            .heightIn(min = if (compact) 56.dp else 64.dp)
+            .heightIn(min = if (compact) 52.dp else 58.dp)
             .clip(shape)
-            .background(bgColor)
+            .background(Brush.verticalGradient(listOf(bgStartColor, bgEndColor)))
             .border(1.dp, borderColor, shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = if (compact) 8.dp else 10.dp)
+            .padding(horizontal = 4.dp, vertical = if (compact) 6.dp else 8.dp)
             .testTag(testTag),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
+        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
     ) {
         if (icon != null) {
             Icon(
@@ -385,14 +400,22 @@ internal fun AudioVolumeSliderCard(
     val volumeFraction = volumeController.volumeFraction
     val percent = volumeController.volumePercent
     val muted = volumeController.isMuted
+    val iconAccent = lerp(palette.contentColor, palette.accentColor, 0.34f)
+    val borderBrush = Brush.horizontalGradient(
+        listOf(
+            palette.accentColor.copy(alpha = 0.28f),
+            palette.complementaryAccent.copy(alpha = 0.16f),
+            palette.accentColor.copy(alpha = 0.22f)
+        )
+    )
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(palette.surfaceElevated.copy(alpha = 0.72f))
-            .border(1.dp, palette.contentColor.copy(alpha = 0.08f), shape)
-            .padding(start = 4.dp, end = 14.dp, top = if (compact) 2.dp else 4.dp, bottom = if (compact) 2.dp else 4.dp),
+            .background(lerp(palette.surfaceElevated, palette.accentColor, 0.06f).copy(alpha = 0.72f))
+            .border(1.dp, borderBrush, shape)
+            .padding(start = 2.dp, end = 12.dp, top = if (compact) 0.dp else 2.dp, bottom = if (compact) 0.dp else 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconButton(
@@ -406,7 +429,7 @@ internal fun AudioVolumeSliderCard(
                     Icons.AutoMirrored.Rounded.VolumeDown
                 },
                 contentDescription = stringResource(if (muted) R.string.unmute else R.string.mute),
-                tint = if (muted) palette.accentColor else palette.contentColor.copy(alpha = 0.86f),
+                tint = if (muted) palette.accentColor else iconAccent,
                 modifier = Modifier.size(22.dp)
             )
         }
@@ -415,9 +438,11 @@ internal fun AudioVolumeSliderCard(
             progress = volumeFraction,
             enabled = true,
             activeColor = palette.accentColor,
-            inactiveColor = palette.contentColor.copy(alpha = 0.22f),
+            activeEndColor = palette.complementaryAccent,
+            inactiveColor = palette.contentColor.copy(alpha = 0.20f),
             thumbColor = palette.contentColor,
-            showInnerThumbDot = false,
+            thumbRingColor = palette.accentColor,
+            showInnerThumbDot = true,
             touchHeight = 36.dp,
             onValueChange = { frac ->
                 volumeController.isAdjusting = true
@@ -440,11 +465,11 @@ internal fun AudioVolumeSliderCard(
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
             contentDescription = stringResource(R.string.volume_label),
-            tint = palette.contentColor.copy(alpha = 0.86f),
+            tint = iconAccent,
             modifier = Modifier.size(20.dp)
         )
 
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(6.dp))
 
         Text(
             text = "$percent%",
@@ -455,7 +480,7 @@ internal fun AudioVolumeSliderCard(
             color = palette.contentColor,
             textAlign = TextAlign.End,
             modifier = Modifier
-                .widthIn(min = 38.dp)
+                .widthIn(min = 36.dp)
                 .testTag("audio_volume_percent")
         )
     }
@@ -469,22 +494,35 @@ internal fun UpNextCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(18.dp)
     val artistText = nextItem.artist.ifBlank {
         nextItem.album.takeIf { it.isNotBlank() && it != "Unknown Album" }
             ?: nextItem.folderName.ifBlank { nextItem.displayName }
     }
+    val borderBrush = Brush.horizontalGradient(
+        listOf(
+            palette.accentColor.copy(alpha = 0.34f),
+            palette.complementaryAccent.copy(alpha = 0.20f),
+            palette.accentColor.copy(alpha = 0.28f)
+        )
+    )
+    val cardBrush = Brush.horizontalGradient(
+        listOf(
+            lerp(palette.surfaceElevated, palette.accentColor, 0.08f).copy(alpha = 0.78f),
+            palette.surfaceElevated.copy(alpha = 0.62f)
+        )
+    )
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(palette.surfaceElevated.copy(alpha = 0.72f))
-            .border(1.dp, palette.contentColor.copy(alpha = 0.08f), shape)
+            .background(cardBrush)
+            .border(1.dp, borderBrush, shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = if (compact) 10.dp else 12.dp)
+            .padding(horizontal = 12.dp, vertical = if (compact) 8.dp else 10.dp)
             .testTag("audio_up_next_card"),
-        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)
+        verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 6.dp)
     ) {
         Text(
             text = stringResource(R.string.up_next).uppercase(Locale.getDefault()),
@@ -506,7 +544,12 @@ internal fun UpNextCard(
                 requestHeightPx = 180,
                 useDefaultArtworkImageFallback = true,
                 modifier = Modifier
-                    .size(if (compact) 40.dp else 46.dp)
+                    .size(if (compact) 38.dp else 44.dp)
+                    .border(
+                        width = 0.75.dp,
+                        color = palette.accentColor.copy(alpha = 0.28f),
+                        shape = RoundedCornerShape(10.dp)
+                    )
                     .testTag("audio_up_next_thumbnail")
             )
             Spacer(Modifier.width(12.dp))
@@ -533,11 +576,11 @@ internal fun UpNextCard(
                     modifier = Modifier.testTag("audio_up_next_artist")
                 )
             }
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(6.dp))
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = "Open playback queue",
-                tint = palette.contentColor.copy(alpha = 0.72f),
+                tint = palette.accentColor.copy(alpha = 0.92f),
                 modifier = Modifier.size(22.dp)
             )
         }
@@ -559,6 +602,8 @@ internal fun MinimalArtworkSlider(
     onValueCommit: (Float) -> Unit,
     onValueCancel: () -> Unit,
     modifier: Modifier = Modifier,
+    activeEndColor: Color = activeColor,
+    thumbRingColor: Color = activeColor,
     showInnerThumbDot: Boolean = true,
     touchHeight: Dp = 36.dp
 ) {
@@ -662,7 +707,11 @@ internal fun MinimalArtworkSlider(
 
             if (thumbX > startX) {
                 drawLine(
-                    color = activeColor,
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(activeColor, activeEndColor),
+                        startX = startX,
+                        endX = thumbX.coerceAtLeast(startX + 1f)
+                    ),
                     start = Offset(startX, centerY),
                     end = Offset(thumbX, centerY),
                     strokeWidth = trackStroke,
@@ -672,8 +721,14 @@ internal fun MinimalArtworkSlider(
 
             if (isDragging) {
                 drawCircle(
-                    color = activeColor.copy(alpha = 0.28f),
-                    radius = thumbRadius * 1.9f,
+                    color = thumbRingColor.copy(alpha = 0.30f),
+                    radius = thumbRadius * 1.95f,
+                    center = Offset(thumbX, centerY)
+                )
+            } else {
+                drawCircle(
+                    color = thumbRingColor.copy(alpha = 0.16f),
+                    radius = thumbRadius * 1.45f,
                     center = Offset(thumbX, centerY)
                 )
             }
@@ -685,7 +740,7 @@ internal fun MinimalArtworkSlider(
             )
             if (showInnerThumbDot) {
                 drawCircle(
-                    color = activeColor,
+                    color = thumbRingColor,
                     radius = (thumbRadius * 0.45f).coerceAtLeast(1.5f),
                     center = Offset(thumbX, centerY)
                 )

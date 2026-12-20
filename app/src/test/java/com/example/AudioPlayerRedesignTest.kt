@@ -24,8 +24,12 @@ import com.example.ui.screens.MediaVolumeController
 import com.example.ui.screens.UpNextCard
 import com.example.ui.screens.formatSpeedBadge
 import com.example.ui.theme.AuraPlayTheme
+import androidx.compose.ui.graphics.Color
 import com.example.util.ArtworkColorPalette
+import com.example.util.ArtworkPaletteExtractor
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -175,5 +179,26 @@ class AudioPlayerRedesignTest {
 
         composeRule.onNodeWithTag("audio_up_next_card").performClick()
         assertTrue(queueOpened)
+    }
+
+    @Test
+    fun artworkPalette_adaptsPerTrackAndPreservesAmoledBlackBottom() {
+        val warmRedPixels = IntArray(400) { 0xFFD9381E.toInt() }
+        val coolTealPixels = IntArray(400) { 0xFF00A896.toInt() }
+
+        val warmPalette = ArtworkPaletteExtractor.extractFromPixels(warmRedPixels)
+        val coolPalette = ArtworkPaletteExtractor.extractFromPixels(coolTealPixels)
+
+        assertTrue(warmPalette.isArtworkDerived)
+        assertTrue(coolPalette.isArtworkDerived)
+        assertEquals(Color.Black, warmPalette.backgroundBottom)
+        assertEquals(Color.Black, coolPalette.backgroundBottom)
+        assertNotEquals(warmPalette.accentColor, coolPalette.accentColor)
+        assertNotEquals(warmPalette.accentColor, ArtworkColorPalette.AmoledDefault.accentColor)
+
+        val customFallback = ArtworkPaletteExtractor.fromAccentColor(Color(0xFFE11D48))
+        assertFalse(customFallback.isArtworkDerived)
+        assertEquals(Color.Black, customFallback.backgroundBottom)
+        assertNotEquals(customFallback.accentColor, ArtworkColorPalette.AmoledDefault.accentColor)
     }
 }

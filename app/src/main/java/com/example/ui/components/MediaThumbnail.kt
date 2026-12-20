@@ -51,6 +51,7 @@ fun MediaThumbnail(
     fallbackIconSize: Dp = 24.dp,
     contentScale: ContentScale = ContentScale.Crop,
     useDefaultArtworkImageFallback: Boolean = false,
+    onAspectRatioResolved: ((Float) -> Unit)? = null,
     overlayContent: @Composable BoxScope.() -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -116,7 +117,17 @@ fun MediaThumbnail(
             contentDescription = item.title,
             contentScale = contentScale,
             filterQuality = FilterQuality.High,
-            onSuccess = { if (!loadedSuccessfully) loadedSuccessfully = true },
+            onSuccess = { state ->
+                if (!loadedSuccessfully) loadedSuccessfully = true
+                if (onAspectRatioResolved != null) {
+                    val intrinsic = state.painter.intrinsicSize
+                    if (intrinsic.width.isFinite() && intrinsic.height.isFinite() &&
+                        intrinsic.width > 1f && intrinsic.height > 1f
+                    ) {
+                        onAspectRatioResolved(intrinsic.width / intrinsic.height)
+                    }
+                }
+            },
             onError = { if (loadedSuccessfully) loadedSuccessfully = false },
             modifier = Modifier.fillMaxSize()
         )

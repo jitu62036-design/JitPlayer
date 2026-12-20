@@ -37,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,6 +75,17 @@ fun MiniPlayerBar(
         Brush.horizontalGradient(listOf(palette.containerColor, palette.containerEndColor))
     }
 
+    val borderBrush = remember(palette.accentColor, palette.complementaryAccent) {
+        Brush.horizontalGradient(
+            listOf(
+                palette.accentColor.copy(alpha = 0.42f),
+                palette.complementaryAccent.copy(alpha = 0.24f),
+                palette.accentColor.copy(alpha = 0.34f)
+            )
+        )
+    }
+    val controlTint = lerp(palette.contentColor, palette.accentColor, 0.22f)
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -90,8 +102,8 @@ fun MiniPlayerBar(
                 .clip(RoundedCornerShape(18.dp))
                 .background(containerBrush)
                 .border(
-                    width = 0.75.dp,
-                    color = palette.accentColor.copy(alpha = 0.22f),
+                    width = 0.9.dp,
+                    brush = borderBrush,
                     shape = RoundedCornerShape(18.dp)
                 )
                 .testTag("mini_player_bar")
@@ -160,7 +172,7 @@ fun MiniPlayerBar(
                                 Icons.Rounded.Repeat
                             },
                             contentDescription = "Repeat",
-                            tint = if (repeatActive) palette.accentColor else palette.contentColor.copy(alpha = 0.68f),
+                            tint = if (repeatActive) palette.accentColor else lerp(palette.secondaryContentColor, palette.accentColor, 0.20f),
                             modifier = Modifier.size(19.dp)
                         )
                     }
@@ -177,7 +189,7 @@ fun MiniPlayerBar(
                         Icon(
                             imageVector = Icons.Rounded.SkipPrevious,
                             contentDescription = "Previous",
-                            tint = palette.contentColor,
+                            tint = controlTint,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -188,10 +200,12 @@ fun MiniPlayerBar(
                             .padding(horizontal = 2.dp)
                             .size(40.dp)
                             .clip(CircleShape)
-                            .background(palette.accentColor.copy(alpha = 0.24f))
+                            .background(palette.accentColor.copy(alpha = 0.22f))
                             .border(
-                                width = 1.dp,
-                                color = palette.accentColor.copy(alpha = 0.62f),
+                                width = 1.25.dp,
+                                brush = Brush.linearGradient(
+                                    listOf(palette.accentColor, palette.complementaryAccent)
+                                ),
                                 shape = CircleShape
                             )
                             .testTag("mini_play_pause")
@@ -218,7 +232,7 @@ fun MiniPlayerBar(
                         Icon(
                             imageVector = Icons.Rounded.SkipNext,
                             contentDescription = "Next",
-                            tint = palette.contentColor,
+                            tint = controlTint,
                             modifier = Modifier.size(22.dp)
                         )
                     }
