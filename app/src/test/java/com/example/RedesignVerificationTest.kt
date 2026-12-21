@@ -205,11 +205,11 @@ class RedesignVerificationTest {
     }
 
     @Test
-    fun appIdentityAndV2_2ReleaseConfig_areConsistent() {
+    fun appIdentityAndV2_3ReleaseConfig_areConsistent() {
         assertEquals("com.aistudio.auraplay.vqkrmx", BuildConfig.APPLICATION_ID)
-        assertEquals(13, BuildConfig.VERSION_CODE)
-        assertEquals("2.2", BuildConfig.VERSION_NAME)
-        assertEquals("v2.2", BuildConfig.RELEASE_TAG)
+        assertEquals(14, BuildConfig.VERSION_CODE)
+        assertEquals("2.3", BuildConfig.VERSION_NAME)
+        assertEquals("v2.3", BuildConfig.RELEASE_TAG)
         assertEquals("jitu62036-design", BuildConfig.UPDATE_GITHUB_OWNER)
     }
 }
