@@ -4,13 +4,27 @@ on:
   push:
   workflow_dispatch:
     inputs:
+      release_type:
+        description: 'Build / Release mode (Draft Release stays unpublished until you click Publish release)'
+        required: true
+        default: 'Draft Release'
+        type: choice
+        options:
+          - 'Draft Release'
+          - 'Public Release'
+          - 'Testing Build'
+      release_title:
+        description: 'Optional custom release title (defaults to JitPlay v<version>; editable before publishing drafts)'
+        required: false
+        default: ''
+        type: string
       release_notes:
-        description: 'Optional release notes for this stable GitHub Release'
+        description: 'Optional release notes in Markdown (editable along with images before publishing drafts)'
         required: false
         default: ''
         type: string
       overwrite_existing_release:
-        description: 'Replace APK asset if release tag already exists'
+        description: 'Replace APK asset if a release for this version tag already exists'
         required: false
         default: false
         type: boolean
@@ -24,7 +38,7 @@ concurrency:
 
 jobs:
   build-signed-apk:
-    name: ${{ github.event_name == 'workflow_dispatch' && 'Build & Publish Stable APK' || 'Build Signed Testing APK' }}
+    name: ${{ github.event_name == 'workflow_dispatch' && inputs.release_type == 'Public Release' && 'Build & Publish Public Release APK' || (github.event_name == 'workflow_dispatch' && inputs.release_type == 'Draft Release' && 'Build & Save Draft Release APK' || 'Build Signed Testing APK') }}
     runs-on: ubuntu-latest
 
     steps:
@@ -376,9 +390,48 @@ jobs:
           "${JAVA_HOME}/bin/java" "${KEYSTORE_CHECK_JAVA}"
           rm -f "${KEYSTORE_CHECK_JAVA}"
 
+      - name: Resolve build and release mode
+        id: release_mode
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          SELECTED_TYPE: ${{ inputs.release_type }}
+        run: |
+          set -euo pipefail
+
+          if [[ "${EVENT_NAME}" != "workflow_dispatch" ]]; then
+            MODE="testing"
+            ARTIFACT_NAME="jitplay-testing-apk"
+          else
+            case "${SELECTED_TYPE}" in
+              "Draft Release")
+                MODE="draft"
+                ARTIFACT_NAME="jitplay-draft-apk"
+                ;;
+              "Public Release")
+                MODE="public"
+                ARTIFACT_NAME="jitplay-stable-apk"
+                ;;
+              "Testing Build")
+                MODE="testing"
+                ARTIFACT_NAME="jitplay-testing-apk"
+                ;;
+              *)
+                echo "::error::Unsupported release_type '${SELECTED_TYPE}'. Expected 'Draft Release', 'Public Release', or 'Testing Build'."
+                exit 1
+                ;;
+            esac
+          fi
+
+          echo "mode=${MODE}" >> "${GITHUB_OUTPUT}"
+          echo "artifact_name=${ARTIFACT_NAME}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved workflow mode: ${MODE} (event=${EVENT_NAME}, artifact=${ARTIFACT_NAME})"
+
       - name: Read app version metadata
         id: app_version
         shell: bash
+        env:
+          RELEASE_MODE: ${{ steps.release_mode.outputs.mode }}
         run: |
           set -euo pipefail
 
@@ -394,7 +447,7 @@ jobs:
           echo "version_name=${VERSION_NAME}" >> "${GITHUB_OUTPUT}"
           echo "version_code=${VERSION_CODE}" >> "${GITHUB_OUTPUT}"
           echo "application_id=${APP_ID}" >> "${GITHUB_OUTPUT}"
-          echo "Building JitPlay v${VERSION_NAME} (versionCode=${VERSION_CODE}, applicationId=${APP_ID}, event=${GITHUB_EVENT_NAME})"
+          echo "Building JitPlay v${VERSION_NAME} (versionCode=${VERSION_CODE}, applicationId=${APP_ID}, mode=${RELEASE_MODE})"
 
       - name: Build signed APK
         shell: bash
@@ -448,6 +501,7 @@ jobs:
         shell: bash
         env:
           VERSION_NAME: ${{ steps.app_version.outputs.version_name }}
+          RELEASE_MODE: ${{ steps.release_mode.outputs.mode }}
         run: |
           set -euo pipefail
 
@@ -455,7 +509,7 @@ jobs:
           OUT_DIR="${RUNNER_TEMP}/apk-out"
           mkdir -p "${OUT_DIR}"
 
-          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+          if [[ "${RELEASE_MODE}" == "draft" || "${RELEASE_MODE}" == "public" ]]; then
             APK_NAME="jitplay-v${VERSION_NAME}.apk"
           else
             SHORT_SHA="${GITHUB_SHA:0:7}"
@@ -472,41 +526,52 @@ jobs:
       - name: Upload signed APK to GitHub Actions Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ github.event_name == 'workflow_dispatch' && 'jitplay-stable-apk' || 'jitplay-testing-apk' }}
+          name: ${{ steps.release_mode.outputs.artifact_name }}
           path: ${{ steps.prepare_apk.outputs.apk_path }}
           if-no-files-found: error
 
-      - name: Publish stable APK to GitHub Releases (manual trigger only)
+      - name: Create Draft or Publish Public GitHub Release (manual trigger only)
         id: publish_release
-        if: ${{ github.event_name == 'workflow_dispatch' }}
+        if: ${{ steps.release_mode.outputs.mode == 'draft' || steps.release_mode.outputs.mode == 'public' }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_MODE: ${{ steps.release_mode.outputs.mode }}
           APK_PATH: ${{ steps.prepare_apk.outputs.apk_path }}
           APK_NAME: ${{ steps.prepare_apk.outputs.apk_name }}
           VERSION_NAME: ${{ steps.app_version.outputs.version_name }}
           VERSION_CODE: ${{ steps.app_version.outputs.version_code }}
           APP_ID: ${{ steps.app_version.outputs.application_id }}
           APK_SHA256: ${{ steps.verify_apk.outputs.apk_sha256 }}
+          CUSTOM_TITLE: ${{ inputs.release_title }}
           CUSTOM_NOTES: ${{ inputs.release_notes }}
           OVERWRITE_EXISTING: ${{ inputs.overwrite_existing_release }}
         run: |
           set -euo pipefail
 
           RELEASE_TAG="v${VERSION_NAME}"
-          RELEASE_TITLE="JitPlay v${VERSION_NAME}"
+          TRIMMED_TITLE="$(printf '%s' "${CUSTOM_TITLE}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          TRIMMED_NOTES="$(printf '%s' "${CUSTOM_NOTES}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
 
-          echo "release_tag=${RELEASE_TAG}" >> "${GITHUB_OUTPUT}"
-          echo "release_title=${RELEASE_TITLE}" >> "${GITHUB_OUTPUT}"
+          if [[ -n "${TRIMMED_TITLE}" ]]; then
+            RELEASE_TITLE="${TRIMMED_TITLE}"
+          else
+            RELEASE_TITLE="JitPlay v${VERSION_NAME}"
+          fi
 
-          if [[ -n "${CUSTOM_NOTES// }" ]]; then
+          if [[ -n "${TRIMMED_NOTES}" ]]; then
             USER_NOTES="$(printf '%s\n' "${CUSTOM_NOTES}" | sed -e 's/[[:space:]]*$//')"
           else
             USER_NOTES="- Performance improvements, stability enhancements, and bug fixes."
           fi
 
+          DRAFT_HEADER=""
+          if [[ "${RELEASE_MODE}" == "draft" ]]; then
+            DRAFT_HEADER="<!-- Edit the title, description, Markdown content, and images freely before clicking Publish release. Users will NOT be notified until you publish. -->"$'\n'
+          fi
+
           RELEASE_NOTES="$(cat <<EOF
-          ## What's New
+          ${DRAFT_HEADER}## What's New
 
           ${USER_NOTES}
 
@@ -528,52 +593,188 @@ jobs:
           EOF
           )"
 
-          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
-            if [[ "${OVERWRITE_EXISTING}" == "true" ]]; then
-              gh release upload "${RELEASE_TAG}" "${APK_PATH}" --clobber
-              gh release edit "${RELEASE_TAG}" \
+          # Query releases list (includes unpublished drafts; /releases/tags/{tag} returns 404 for drafts).
+          EXISTING_INFO="$(RELEASE_TAG="${RELEASE_TAG}" python3 - <<'PY'
+          import json, os, subprocess, sys
+          target_tag = os.environ["RELEASE_TAG"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          res = subprocess.run(
+              ["gh", "api", "--paginate", f"repos/{repo}/releases?per_page=100"],
+              capture_output=True, text=True, check=True
+          )
+          decoder = json.JSONDecoder()
+          text = res.stdout
+          idx = 0
+          releases = []
+          while idx < len(text):
+              while idx < len(text) and text[idx].isspace():
+                  idx += 1
+              if idx >= len(text):
+                  break
+              obj, idx = decoder.raw_decode(text, idx)
+              if isinstance(obj, list):
+                  releases.extend(obj)
+          match = next((r for r in releases if r.get("tag_name") == target_tag), None)
+          if match:
+              print(f"{match['id']}|{str(bool(match.get('draft', False))).lower()}|{match.get('html_url', '')}")
+          PY
+          )"
+
+          if [[ -n "${EXISTING_INFO}" ]]; then
+            IFS='|' read -r EXISTING_ID EXISTING_IS_DRAFT EXISTING_URL <<< "${EXISTING_INFO}"
+            if [[ "${OVERWRITE_EXISTING}" != "true" ]]; then
+              echo "::error::GitHub Release '${RELEASE_TAG}' already exists (draft=${EXISTING_IS_DRAFT}). Bump versionName/versionCode before creating a new version, or enable overwrite_existing_release to replace the APK."
+              exit 1
+            fi
+
+            if [[ "${RELEASE_MODE}" == "draft" && "${EXISTING_IS_DRAFT}" != "true" ]]; then
+              echo "::error::GitHub Release '${RELEASE_TAG}' is already published publicly. Refusing to convert a live release back to a draft. Bump versionName/versionCode to prepare a new draft release."
+              exit 1
+            fi
+
+            # Replace existing APK asset by ID so unpublished draft releases are always found safely.
+            EXISTING_ASSET_ID="$(EXISTING_ID="${EXISTING_ID}" APK_NAME="${APK_NAME}" python3 - <<'PY'
+          import json, os, subprocess
+          repo = os.environ["GITHUB_REPOSITORY"]
+          rel_id = os.environ["EXISTING_ID"]
+          apk_name = os.environ["APK_NAME"]
+          res = subprocess.run(
+              ["gh", "api", f"repos/{repo}/releases/{rel_id}/assets"],
+              capture_output=True, text=True, check=True
+          )
+          assets = json.loads(res.stdout)
+          for a in assets:
+              if a.get("name") == apk_name:
+                  print(a["id"])
+                  break
+          PY
+            )"
+
+            if [[ -n "${EXISTING_ASSET_ID}" ]]; then
+              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${EXISTING_ASSET_ID}"
+            fi
+
+            UPLOAD_URL="$(gh api "repos/${GITHUB_REPOSITORY}/releases/${EXISTING_ID}" --jq '.upload_url' | sed -E 's/\{.*$//')"
+            curl --fail-with-body -sS -X POST \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              -H "Content-Type: application/vnd.android.package-archive" \
+              --data-binary @"${APK_PATH}" \
+              "${UPLOAD_URL}?name=${APK_NAME}" > /dev/null
+
+            # Preserve manually edited title/description/Markdown/images unless new values were explicitly provided.
+            PATCH_ARGS=()
+            if [[ -n "${TRIMMED_TITLE}" ]]; then
+              PATCH_ARGS+=(-f "name=${RELEASE_TITLE}")
+            fi
+            if [[ -n "${TRIMMED_NOTES}" ]]; then
+              PATCH_ARGS+=(-f "body=${RELEASE_NOTES}")
+            fi
+            if [[ "${RELEASE_MODE}" == "draft" ]]; then
+              PATCH_ARGS+=(-F "draft=true")
+              FINAL_IS_DRAFT="true"
+            else
+              PATCH_ARGS+=(-F "draft=false" -F "prerelease=false" -f "make_latest=true")
+              FINAL_IS_DRAFT="false"
+            fi
+
+            UPDATED_JSON="$(gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${EXISTING_ID}" "${PATCH_ARGS[@]}")"
+            RELEASE_URL="$(printf '%s' "${UPDATED_JSON}" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("html_url",""))')"
+            RELEASE_ID="${EXISTING_ID}"
+          else
+            if [[ "${RELEASE_MODE}" == "draft" ]]; then
+              gh release create "${RELEASE_TAG}" "${APK_PATH}" \
+                --target "${GITHUB_SHA}" \
+                --title "${RELEASE_TITLE}" \
+                --notes "${RELEASE_NOTES}" \
+                --draft
+              FINAL_IS_DRAFT="true"
+            else
+              gh release create "${RELEASE_TAG}" "${APK_PATH}" \
+                --target "${GITHUB_SHA}" \
                 --title "${RELEASE_TITLE}" \
                 --notes "${RELEASE_NOTES}" \
                 --latest
-            else
-              echo "::error::GitHub Release '${RELEASE_TAG}' already exists. Bump versionName/versionCode in app/build.gradle.kts before publishing a new version, or set overwrite_existing_release=true."
-              exit 1
+              FINAL_IS_DRAFT="false"
             fi
-          else
-            gh release create "${RELEASE_TAG}" "${APK_PATH}" \
-              --target "${GITHUB_SHA}" \
-              --title "${RELEASE_TITLE}" \
-              --notes "${RELEASE_NOTES}" \
-              --latest
+
+            CREATED_INFO="$(RELEASE_TAG="${RELEASE_TAG}" python3 - <<'PY'
+          import json, os, subprocess
+          target_tag = os.environ["RELEASE_TAG"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          res = subprocess.run(
+              ["gh", "api", "--paginate", f"repos/{repo}/releases?per_page=100"],
+              capture_output=True, text=True, check=True
+          )
+          decoder = json.JSONDecoder()
+          text = res.stdout
+          idx = 0
+          releases = []
+          while idx < len(text):
+              while idx < len(text) and text[idx].isspace():
+                  idx += 1
+              if idx >= len(text):
+                  break
+              obj, idx = decoder.raw_decode(text, idx)
+              if isinstance(obj, list):
+                  releases.extend(obj)
+          match = next((r for r in releases if r.get("tag_name") == target_tag), None)
+          if match:
+              print(f"{match['id']}|{match.get('html_url', '')}")
+          PY
+            )"
+            IFS='|' read -r RELEASE_ID RELEASE_URL <<< "${CREATED_INFO}"
           fi
+
+          EDIT_URL="https://github.com/${GITHUB_REPOSITORY}/releases/edit/${RELEASE_TAG}"
+          if [[ "${FINAL_IS_DRAFT}" == "true" ]]; then
+            EDIT_URL="${RELEASE_URL:-${EDIT_URL}}"
+          fi
+
+          echo "release_tag=${RELEASE_TAG}" >> "${GITHUB_OUTPUT}"
+          echo "release_title=${RELEASE_TITLE}" >> "${GITHUB_OUTPUT}"
+          echo "release_id=${RELEASE_ID}" >> "${GITHUB_OUTPUT}"
+          echo "release_url=${RELEASE_URL}" >> "${GITHUB_OUTPUT}"
+          echo "edit_url=${EDIT_URL}" >> "${GITHUB_OUTPUT}"
+          echo "is_draft=${FINAL_IS_DRAFT}" >> "${GITHUB_OUTPUT}"
 
       - name: Write workflow summary
         if: ${{ success() }}
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          RELEASE_MODE: ${{ steps.release_mode.outputs.mode }}
           VERSION_NAME: ${{ steps.app_version.outputs.version_name }}
           VERSION_CODE: ${{ steps.app_version.outputs.version_code }}
           APP_ID: ${{ steps.app_version.outputs.application_id }}
           APK_NAME: ${{ steps.prepare_apk.outputs.apk_name }}
           APK_SHA256: ${{ steps.verify_apk.outputs.apk_sha256 }}
           RELEASE_TAG: ${{ steps.publish_release.outputs.release_tag }}
+          RELEASE_URL: ${{ steps.publish_release.outputs.release_url }}
+          EDIT_URL: ${{ steps.publish_release.outputs.edit_url }}
+          ARTIFACT_NAME: ${{ steps.release_mode.outputs.artifact_name }}
         run: |
           set -euo pipefail
           {
-            if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
-              RELEASE_URL="$(gh release view "${RELEASE_TAG}" --json url --jq '.url')"
-              echo "## Stable Release APK Published"
+            if [[ "${RELEASE_MODE}" == "draft" ]]; then
+              echo "## Draft Release Created (Not Published)"
               echo ""
-              echo "- **Channel:** Stable Release (manual trigger)"
+              echo "- **Channel:** Draft Release (manual trigger — unpublished)"
+              echo "- **Release Tag:** \`${RELEASE_TAG}\`"
+              echo "- **Draft Release URL:** ${RELEASE_URL}"
+              echo "- **Edit & Publish:** Open the draft on GitHub to edit the title, description, Markdown content, and images, then click **Publish release** when ready."
+              echo "- **User Notification:** None (draft releases are completely hidden from users and the in-app updater until published)"
+            elif [[ "${RELEASE_MODE}" == "public" ]]; then
+              echo "## Public Release APK Published"
+              echo ""
+              echo "- **Channel:** Public Release (manual trigger)"
               echo "- **Release Tag:** \`${RELEASE_TAG}\`"
               echo "- **Release URL:** ${RELEASE_URL}"
             else
               echo "## Signed Testing APK Built"
               echo ""
-              echo "- **Channel:** Testing Build (automatic push — Actions Artifact only)"
-              echo "- **Artifact Name:** \`jitplay-testing-apk\`"
-              echo "- **User Notification:** None (no GitHub Release published)"
+              echo "- **Channel:** Testing Build (Actions Artifact only — no GitHub Release created)"
+              echo "- **Artifact Name:** \`${ARTIFACT_NAME}\`"
+              echo "- **User Notification:** None (no GitHub Release created or published)"
             fi
             echo "- **App Version:** v${VERSION_NAME} (versionCode ${VERSION_CODE})"
             echo "- **Application ID:** \`${APP_ID}\`"
