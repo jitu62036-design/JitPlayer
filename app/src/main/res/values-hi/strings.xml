@@ -57,6 +57,8 @@
     <string name="background_play">बैकग्राउंड ऑडियो</string>
     <string name="screen_locked">स्क्रीन लॉक है</string>
     <string name="tap_to_unlock">अनलॉक करने के लिए लॉक आइकन टैप करें</string>
+    <string name="hold_rewind_2x">⏪ 2× पीछे</string>
+    <string name="hold_forward_2x">⏩ 2× आगे</string>
 
     <string name="equalizer">इक्वलाइज़र</string>
     <string name="bass_boost">बेस बूस्ट</string>
@@ -122,6 +124,8 @@
     <string name="update_configure_repo">GitHub रिपॉ सेट करें</string>
     <string name="update_downloading">अपडेट डाउनलोड हो रहा है…</string>
     <string name="update_verifying">APK अखंडता और हस्ताक्षर सत्यापित हो रहे हैं…</string>
+    <string name="update_whats_new">क्या नया है</string>
+    <string name="update_dialog_subtitle">इंस्टॉल करने के लिए नया संस्करण तैयार है</string>
     <string name="update_install_permission_title">इंस्टॉल अनुमति आवश्यक है</string>
     <string name="update_install_permission_desc">एंड्रॉइड सेटिंग्स में JitPlay को अपडेट इंस्टॉल करने की अनुमति दें, फिर इंस्टॉल पर टैप करें।</string>
     <string name="update_open_install_settings">इंस्टॉल अनुमति दें</string>

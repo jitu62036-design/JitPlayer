@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -38,7 +37,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -48,7 +50,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import com.example.data.model.AppLanguage
 import com.example.data.model.MediaItemModel
 import com.example.data.model.MediaType
 import com.example.ui.components.MiniPlayerBar
@@ -60,11 +61,11 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.VaultScreen
 import com.example.ui.screens.VideoPlayerScreen
 import com.example.ui.theme.AuraPlayTheme
+import com.example.util.LocaleManagerHelper
 import com.example.util.findActivity
 import com.example.viewmodel.AuraViewModel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import java.util.Locale
 
 private data class RootPlaybackSnapshot(
     val currentItem: MediaItemModel? = null,
@@ -94,20 +95,24 @@ fun AuraPlayApp(
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val baseContext = LocalContext.current
+    val currentConfig = LocalConfiguration.current
 
-    val localizedContext = remember(baseContext, settings.language) {
-        if (settings.language == AppLanguage.SYSTEM) {
-            baseContext
-        } else {
-            val locale = Locale(settings.language.tag)
-            val config = Configuration(baseContext.resources.configuration).apply {
-                setLocale(locale)
-            }
-            baseContext.createConfigurationContext(config)
-        }
+    val (localizedContext, localizedConfig, targetLocale) = remember(
+        baseContext,
+        currentConfig,
+        settings.language
+    ) {
+        LocaleManagerHelper.createLocalizedContextData(baseContext, settings.language)
+    }
+    val layoutDirection = remember(targetLocale) {
+        if (LocaleManagerHelper.isRtlLocale(targetLocale)) LayoutDirection.Rtl else LayoutDirection.Ltr
     }
 
-    CompositionLocalProvider(LocalContext provides localizedContext) {
+    CompositionLocalProvider(
+        LocalContext provides localizedContext,
+        LocalConfiguration provides localizedConfig,
+        LocalLayoutDirection provides layoutDirection
+    ) {
         AuraPlayTheme(
             themeMode = settings.themeMode,
             accentPreset = settings.accentPreset,
@@ -185,8 +190,9 @@ private fun AuraPlayRootContent(
         }.toTypedArray()
     }
 
+    val localizedContext = LocalContext.current
     val permissionBlockedMessage = stringResourceOrFallback(
-        activityContext,
+        localizedContext,
         com.example.R.string.permission_blocked_hint,
         "Media permission is blocked. Tap Open App Settings to allow access."
     )

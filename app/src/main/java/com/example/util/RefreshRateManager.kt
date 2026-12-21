@@ -133,11 +133,16 @@ class RefreshRateManager(private val activity: Activity) {
 
     @Suppress("DEPRECATION")
     private fun currentDisplay(): Display? {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            activity.display
-        } else {
-            activity.windowManager.defaultDisplay
-        }
+        val fromActivity = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                activity.display
+            } else {
+                activity.windowManager?.defaultDisplay
+            }
+        }.getOrNull()
+        return fromActivity ?: runCatching {
+            displayManager?.getDisplay(Display.DEFAULT_DISPLAY)
+        }.getOrNull()
     }
 
     companion object {

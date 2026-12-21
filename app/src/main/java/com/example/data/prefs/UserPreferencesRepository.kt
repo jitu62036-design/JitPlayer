@@ -1,10 +1,13 @@
 package com.example.data.prefs
 
 import android.content.Context
+import android.util.Log
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -16,11 +19,22 @@ import com.example.data.model.DecoderMode
 import com.example.data.model.SubtitleEdgeStyle
 import com.example.data.model.SubtitleStyleConfig
 import com.example.data.model.ThemeMode
+import com.example.util.LocaleManagerHelper
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 
-private val Context.auraDataStore: DataStore<Preferences> by preferencesDataStore(name = "auraplay_prefs")
+private val Context.auraDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "auraplay_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler(
+        produceNewData = {
+            Log.w("UserPrefs", "Recovered corrupted DataStore file with empty preferences")
+            emptyPreferences()
+        }
+    )
+)
 
 data class UserSettings(
     val themeMode: ThemeMode = ThemeMode.AMOLED,
@@ -73,7 +87,16 @@ class UserPreferencesRepository(private val context: Context) {
         val HAS_PROMPTED_MEDIA_PERMISSION = booleanPreferencesKey("has_prompted_media_permission")
     }
 
-    val settingsFlow: Flow<UserSettings> = context.auraDataStore.data.map { prefs ->
+    private val safeDataFlow: Flow<Preferences> = context.auraDataStore.data.catch { err ->
+        if (err is IOException) {
+            Log.w("UserPrefs", "Failed reading preferences DataStore; emitting defaults", err)
+            emit(emptyPreferences())
+        } else {
+            throw err
+        }
+    }
+
+    val settingsFlow: Flow<UserSettings> = safeDataFlow.map { prefs ->
         UserSettings(
             themeMode = runCatching { ThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: ThemeMode.AMOLED.name) }
                 .getOrDefault(ThemeMode.AMOLED),
@@ -81,8 +104,7 @@ class UserPreferencesRepository(private val context: Context) {
                 .getOrDefault(AccentPreset.CYAN),
             useDynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: false,
             dynamicArtworkColors = prefs[Keys.DYNAMIC_ARTWORK_COLORS] ?: true,
-            language = runCatching { AppLanguage.valueOf(prefs[Keys.LANGUAGE] ?: AppLanguage.SYSTEM.name) }
-                .getOrDefault(AppLanguage.SYSTEM),
+            language = LocaleManagerHelper.parseLanguage(prefs[Keys.LANGUAGE]),
             defaultDecoder = runCatching { DecoderMode.valueOf(prefs[Keys.DECODER_MODE] ?: DecoderMode.HW_PLUS.name) }
                 .getOrDefault(DecoderMode.HW_PLUS),
             resumePlayback = prefs[Keys.RESUME_PLAYBACK] ?: true,
@@ -126,7 +148,33 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setLanguage(language: AppLanguage) {
-        context.auraDataStore.edit { it[Keys.LANGUAGE] = language.name }
+        val safeLanguage = if (language in AppLanguage.entries) language else AppLanguage.ENGLISH
+        LocaleManagerHelper.saveLanguage(context, safeLanguage)
+        runCatching {
+            context.auraDataStore.edit { it[Keys.LANGUAGE] = safeLanguage.name }
+        }.onFailure { err ->
+            Log.w("UserPrefs", "Failed persisting language '$safeLanguage' to DataStore", err)
+        }
+    }
+
+    /**
+     * Validates the stored DataStore language preference on startup and auto-repairs any
+     * invalid/unsupported/corrupted value to [AppLanguage.ENGLISH] without clearing other data.
+     * Also keeps the synchronous cold-start mirror preference in sync.
+     */
+    suspend fun repairLanguageIfInvalid() {
+        runCatching {
+            val prefs = safeDataFlow.first()
+            val raw = prefs[Keys.LANGUAGE]
+            val parsed = LocaleManagerHelper.parseLanguageWithStatus(raw)
+            if (parsed.needsRepair) {
+                context.auraDataStore.edit { it[Keys.LANGUAGE] = parsed.language.name }
+                Log.w("UserPrefs", "Repaired invalid DataStore language '$raw' -> ${parsed.language.name}")
+            }
+            LocaleManagerHelper.saveLanguage(context, parsed.language)
+        }.onFailure { err ->
+            Log.w("UserPrefs", "Skipped language preference repair due to storage error", err)
+        }
     }
 
     suspend fun setDefaultDecoder(mode: DecoderMode) {
@@ -168,7 +216,7 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     suspend fun getVaultPinCredentials(): Pair<String, String>? {
-        val prefs = context.auraDataStore.data.first()
+        val prefs = safeDataFlow.first()
         val hash = prefs[Keys.VAULT_PIN_HASH] ?: return null
         val salt = prefs[Keys.VAULT_PIN_SALT] ?: return null
         return hash to salt

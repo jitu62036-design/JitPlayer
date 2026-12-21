@@ -38,18 +38,110 @@ fun AuraPlayTheme(
 
     val colorScheme: ColorScheme = when {
         useDynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val base = if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-            if (themeMode == ThemeMode.AMOLED) {
-                base.copy(
-                    background = AmoledBlack,
-                    surface = AmoledBlack,
-                    surfaceContainerLowest = AmoledBlack,
-                    surfaceContainerLow = AmoledSurface,
-                    surfaceContainer = AmoledSurface,
-                    surfaceContainerHigh = AmoledSurfaceHigh,
-                    surfaceContainerHighest = AmoledSurfaceHighest
-                )
-            } else base
+            val visualContext = context.findActivity() ?: context
+            val dynamicBase = runCatching {
+                if (isDark) dynamicDarkColorScheme(visualContext) else dynamicLightColorScheme(visualContext)
+            }.getOrNull()
+            if (dynamicBase != null) {
+                if (themeMode == ThemeMode.AMOLED) {
+                    dynamicBase.copy(
+                        background = AmoledBlack,
+                        surface = AmoledBlack,
+                        surfaceContainerLowest = AmoledBlack,
+                        surfaceContainerLow = AmoledSurface,
+                        surfaceContainer = AmoledSurface,
+                        surfaceContainerHigh = AmoledSurfaceHigh,
+                        surfaceContainerHighest = AmoledSurfaceHighest
+                    )
+                } else dynamicBase
+            } else {
+                val (primary, secondary, tertiary) = accentTriple(accentPreset, isDark)
+                if (themeMode == ThemeMode.AMOLED) {
+                    darkColorScheme(
+                        primary = primary,
+                        onPrimary = Color(0xFF041016),
+                        primaryContainer = primary.copy(alpha = 0.18f),
+                        onPrimaryContainer = primary,
+                        secondary = secondary,
+                        onSecondary = Color(0xFF060A18),
+                        secondaryContainer = secondary.copy(alpha = 0.18f),
+                        onSecondaryContainer = secondary,
+                        tertiary = tertiary,
+                        onTertiary = Color(0xFF041410),
+                        background = AmoledBlack,
+                        onBackground = Color(0xFFF2F5FA),
+                        surface = AmoledBlack,
+                        onSurface = Color(0xFFF2F5FA),
+                        surfaceVariant = AmoledSurfaceHigh,
+                        onSurfaceVariant = Color(0xFF9BA5BA),
+                        surfaceContainerLowest = AmoledBlack,
+                        surfaceContainerLow = AmoledSurface,
+                        surfaceContainer = AmoledSurface,
+                        surfaceContainerHigh = AmoledSurfaceHigh,
+                        surfaceContainerHighest = AmoledSurfaceHighest,
+                        outline = Color(0xFF283044),
+                        outlineVariant = Color(0xFF1A202E),
+                        error = ErrorRed,
+                        onError = Color.Black
+                    )
+                } else if (isDark) {
+                    darkColorScheme(
+                        primary = primary,
+                        onPrimary = Color(0xFF041016),
+                        primaryContainer = primary.copy(alpha = 0.20f),
+                        onPrimaryContainer = primary,
+                        secondary = secondary,
+                        onSecondary = Color(0xFF060A18),
+                        secondaryContainer = secondary.copy(alpha = 0.20f),
+                        onSecondaryContainer = secondary,
+                        tertiary = tertiary,
+                        onTertiary = Color(0xFF041410),
+                        background = DarkBackground,
+                        onBackground = Color(0xFFF1F4FA),
+                        surface = DarkBackground,
+                        onSurface = Color(0xFFF1F4FA),
+                        surfaceVariant = DarkSurfaceHigh,
+                        onSurfaceVariant = Color(0xFFA2ACC0),
+                        surfaceContainerLowest = Color(0xFF090C12),
+                        surfaceContainerLow = DarkSurface,
+                        surfaceContainer = DarkSurface,
+                        surfaceContainerHigh = DarkSurfaceHigh,
+                        surfaceContainerHighest = DarkSurfaceHighest,
+                        outline = Color(0xFF313B52),
+                        outlineVariant = Color(0xFF222A3C),
+                        error = ErrorRed,
+                        onError = Color.Black
+                    )
+                } else {
+                    lightColorScheme(
+                        primary = primary,
+                        onPrimary = Color.White,
+                        primaryContainer = primary.copy(alpha = 0.14f),
+                        onPrimaryContainer = primary,
+                        secondary = secondary,
+                        onSecondary = Color.White,
+                        secondaryContainer = secondary.copy(alpha = 0.14f),
+                        onSecondaryContainer = secondary,
+                        tertiary = tertiary,
+                        onTertiary = Color.White,
+                        background = LightBackground,
+                        onBackground = Color(0xFF101420),
+                        surface = LightBackground,
+                        onSurface = Color(0xFF101420),
+                        surfaceVariant = LightSurfaceHigh,
+                        onSurfaceVariant = Color(0xFF566075),
+                        surfaceContainerLowest = LightSurface,
+                        surfaceContainerLow = LightSurface,
+                        surfaceContainer = LightSurface,
+                        surfaceContainerHigh = LightSurfaceHigh,
+                        surfaceContainerHighest = LightSurfaceHighest,
+                        outline = Color(0xFFC9D1E2),
+                        outlineVariant = Color(0xFFE0E5F0),
+                        error = ErrorRedLight,
+                        onError = Color.White
+                    )
+                }
+            }
         }
 
         themeMode == ThemeMode.AMOLED -> {

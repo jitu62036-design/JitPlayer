@@ -1,6 +1,7 @@
 package com.example
 
 import android.app.PictureInPictureParams
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -15,9 +16,11 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.example.data.model.AppLanguage
 import com.example.data.model.MediaType
 import com.example.ui.AuraPlayApp
 import com.example.updater.UpdateNotificationManager
+import com.example.util.LocaleManagerHelper
 import com.example.util.RefreshRateManager
 import com.example.viewmodel.AuraViewModel
 
@@ -28,6 +31,18 @@ class MainActivity : ComponentActivity() {
     private var externalMediaUri by mutableStateOf<Uri?>(null)
     private var triggerUpdateNow by mutableStateOf(false)
     private var refreshRateManager: RefreshRateManager? = null
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(newBase)
+        val savedLanguage = LocaleManagerHelper.readSavedLanguage(newBase)
+        if (savedLanguage != AppLanguage.SYSTEM) {
+            runCatching {
+                applyOverrideConfiguration(
+                    LocaleManagerHelper.buildLocaleOverrideConfiguration(savedLanguage)
+                )
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

@@ -30,6 +30,7 @@ import com.example.updater.ApkVerificationResult
 import com.example.updater.GitHubReleaseInfo
 import com.example.updater.UpdateNotificationManager
 import com.example.updater.UpdateUiState
+import com.example.util.LocaleManagerHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -88,7 +89,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     val settings: StateFlow<UserSettings> = prefs.settingsFlow.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = UserSettings()
+        initialValue = UserSettings(language = LocaleManagerHelper.readSavedLanguage(app))
     )
 
     private val _videos = MutableStateFlow<List<MediaItemModel>>(emptyList())
@@ -186,6 +187,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            prefs.repairLanguageIfInvalid()
+        }
         viewModelScope.launch(Dispatchers.Default) {
             _codecCapabilities.value = CodecCapabilityInspector.inspectDeviceCapabilities()
         }
