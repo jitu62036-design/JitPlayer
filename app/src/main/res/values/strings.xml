@@ -135,6 +135,11 @@
     <string name="shuffle">Shuffle</string>
     <string name="speed_short">Speed</string>
     <string name="up_next">Up Next</string>
+    <string name="up_next_count">Up Next (%1$d)</string>
+    <string name="removed_from_queue">Removed from queue</string>
+    <string name="undo">Undo</string>
+    <string name="remove_from_queue">Remove from queue</string>
+    <string name="drag_to_reorder">Hold and drag to reorder</string>
     <string name="volume_label">Volume</string>
     <string name="mute">Mute</string>
     <string name="unmute">Unmute</string>

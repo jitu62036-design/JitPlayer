@@ -104,6 +104,23 @@ enum class HoldGestureMode {
     FORWARD_2X
 }
 
+data class QueueMoveResult(
+    val queue: List<MediaItemModel>,
+    val activeIndex: Int
+)
+
+data class QueueRemovalResult(
+    val queue: List<MediaItemModel>,
+    val activeIndex: Int,
+    val removedItem: MediaItemModel,
+    val removedIndex: Int
+)
+
+data class RemovedQueueEntry(
+    val item: MediaItemModel,
+    val originalIndex: Int
+)
+
 @OptIn(UnstableApi::class)
 class PlaybackController(
     private val context: Context,
@@ -533,6 +550,114 @@ class PlaybackController(
                 player.playWhenReady = true
             }
         }
+    }
+
+    /**
+     * Reorders an item inside the live playback queue using Media3's native [Player.moveMediaItem]
+     * so the currently playing track continues without interruption or position change.
+     */
+    fun moveQueueItem(fromIndex: Int, toIndex: Int): Boolean {
+        val state = _uiState.value
+        val result = moveQueueItemInList(
+            queue = state.queue,
+            activeIndex = state.currentQueueIndex,
+            fromIndex = fromIndex,
+            toIndex = toIndex
+        ) ?: return false
+
+        val player = exoPlayer
+        if (player != null && player.mediaItemCount == state.queue.size) {
+            runCatching { player.moveMediaItem(fromIndex, toIndex) }
+                .onFailure { err ->
+                    CrashDiagnostics.recordNonFatal(appContext, "moveQueueItem", err)
+                }
+        }
+
+        _uiState.update { current ->
+            current.copy(
+                queue = result.queue,
+                currentQueueIndex = result.activeIndex,
+                nextItem = computeNextItem(
+                    queue = result.queue,
+                    currentIndex = result.activeIndex,
+                    shuffleEnabled = current.shuffleEnabled,
+                    repeatMode = current.repeatMode
+                )
+            )
+        }
+        return true
+    }
+
+    /**
+     * Removes an upcoming song from the current Up Next queue ONLY. Never deletes the audio file,
+     * never touches Room library/favorites/playlists, and refuses to remove the active playing track.
+     */
+    fun removeQueueItem(index: Int): RemovedQueueEntry? {
+        val state = _uiState.value
+        val result = removeQueueItemFromList(
+            queue = state.queue,
+            activeIndex = state.currentQueueIndex,
+            removeIndex = index
+        ) ?: return null
+
+        val player = exoPlayer
+        if (player != null && player.mediaItemCount == state.queue.size && index in 0 until player.mediaItemCount) {
+            runCatching { player.removeMediaItem(index) }
+                .onFailure { err ->
+                    CrashDiagnostics.recordNonFatal(appContext, "removeQueueItem", err)
+                }
+        }
+
+        _uiState.update { current ->
+            current.copy(
+                queue = result.queue,
+                currentQueueIndex = result.activeIndex,
+                nextItem = computeNextItem(
+                    queue = result.queue,
+                    currentIndex = result.activeIndex,
+                    shuffleEnabled = current.shuffleEnabled,
+                    repeatMode = current.repeatMode
+                )
+            )
+        }
+        return RemovedQueueEntry(item = result.removedItem, originalIndex = result.removedIndex)
+    }
+
+    /**
+     * Restores a previously removed queue song back to its original queue position without
+     * interrupting the currently playing track.
+     */
+    fun undoRemoveQueueItem(entry: RemovedQueueEntry): Boolean {
+        val state = _uiState.value
+        val insertIndex = entry.originalIndex.coerceIn(0, state.queue.size)
+        val result = restoreQueueItemInList(
+            queue = state.queue,
+            activeIndex = state.currentQueueIndex,
+            item = entry.item,
+            originalIndex = insertIndex
+        )
+
+        val player = exoPlayer
+        if (player != null && player.mediaItemCount == state.queue.size) {
+            runCatching { player.addMediaItem(insertIndex, toMedia3Item(entry.item)) }
+                .onFailure { err ->
+                    CrashDiagnostics.recordNonFatal(appContext, "undoRemoveQueueItem", err)
+                }
+        }
+
+        _uiState.update { current ->
+            current.copy(
+                queue = result.queue,
+                currentQueueIndex = result.activeIndex,
+                nextItem = computeNextItem(
+                    queue = result.queue,
+                    currentIndex = result.activeIndex,
+                    shuffleEnabled = current.shuffleEnabled,
+                    repeatMode = current.repeatMode
+                )
+            )
+        }
+        return true
     }
 
     fun switchDecoderMode(newMode: DecoderMode, autoResume: Boolean? = null) {
@@ -1378,6 +1503,68 @@ class PlaybackController(
             if (queueSize <= 1 || currentIndex !in 0 until queueSize) return null
             if (currentIndex + 1 < queueSize) return currentIndex + 1
             return if (repeatMode == RepeatModeState.ALL) 0 else null
+        }
+
+        internal fun moveQueueItemInList(
+            queue: List<MediaItemModel>,
+            activeIndex: Int,
+            fromIndex: Int,
+            toIndex: Int
+        ): QueueMoveResult? {
+            if (fromIndex !in queue.indices || toIndex !in queue.indices || fromIndex == toIndex) {
+                return null
+            }
+            val mutable = queue.toMutableList()
+            val moved = mutable.removeAt(fromIndex)
+            mutable.add(toIndex, moved)
+            val newActive = when {
+                activeIndex !in queue.indices -> activeIndex
+                fromIndex == activeIndex -> toIndex
+                fromIndex < activeIndex && toIndex >= activeIndex -> activeIndex - 1
+                fromIndex > activeIndex && toIndex <= activeIndex -> activeIndex + 1
+                else -> activeIndex
+            }
+            return QueueMoveResult(queue = mutable, activeIndex = newActive)
+        }
+
+        internal fun removeQueueItemFromList(
+            queue: List<MediaItemModel>,
+            activeIndex: Int,
+            removeIndex: Int
+        ): QueueRemovalResult? {
+            if (removeIndex !in queue.indices || removeIndex == activeIndex) {
+                return null
+            }
+            val mutable = queue.toMutableList()
+            val removed = mutable.removeAt(removeIndex)
+            val newActive = when {
+                activeIndex !in queue.indices -> activeIndex
+                removeIndex < activeIndex -> activeIndex - 1
+                else -> activeIndex
+            }
+            return QueueRemovalResult(
+                queue = mutable,
+                activeIndex = newActive,
+                removedItem = removed,
+                removedIndex = removeIndex
+            )
+        }
+
+        internal fun restoreQueueItemInList(
+            queue: List<MediaItemModel>,
+            activeIndex: Int,
+            item: MediaItemModel,
+            originalIndex: Int
+        ): QueueMoveResult {
+            val insertAt = originalIndex.coerceIn(0, queue.size)
+            val mutable = queue.toMutableList()
+            mutable.add(insertAt, item)
+            val newActive = if (activeIndex >= 0 && insertAt <= activeIndex) {
+                activeIndex + 1
+            } else {
+                activeIndex
+            }
+            return QueueMoveResult(queue = mutable, activeIndex = newActive)
         }
 
         internal fun nextFallbackDecoder(current: DecoderMode): DecoderMode? = when (current) {

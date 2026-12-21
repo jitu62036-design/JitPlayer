@@ -2,11 +2,19 @@ package com.example.ui.screens
 
 import android.graphics.drawable.Drawable
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
@@ -39,7 +47,6 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
@@ -76,6 +83,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
@@ -353,7 +361,7 @@ fun AudioPlayerScreen(
                     .padding(horizontal = horizontalPad),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // 1. Top Navigation Bar (minimize, favorite, three-dot menu)
+                // 1. Top Navigation Bar (minimize and three-dot menu only)
                 var dragAccumulator by remember { mutableFloatStateOf(0f) }
                 Row(
                     modifier = Modifier
@@ -384,22 +392,6 @@ fun AudioPlayerScreen(
                     }
 
                     Spacer(Modifier.weight(1f))
-
-                    IconButton(
-                        onClick = onToggleFavorite,
-                        modifier = Modifier.testTag("audio_favorite_button")
-                    ) {
-                        Icon(
-                            imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            contentDescription = stringResource(R.string.favorite),
-                            tint = if (isFavorite) {
-                                palette.accentColor
-                            } else {
-                                lerp(palette.contentColor, palette.accentColor, 0.16f).copy(alpha = 0.90f)
-                            },
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
 
                     IconButton(
                         onClick = { showMoreMenuSheet = true },
@@ -573,7 +565,7 @@ fun AudioPlayerScreen(
 
                 Spacer(Modifier.height(gapArtToInfo))
 
-                // 3. Song Title, Artist Name & Equalizer Icon
+                // 3. Song Title, Artist Name & Animated Favorite Heart Button
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -617,18 +609,63 @@ fun AudioPlayerScreen(
 
                     Spacer(Modifier.width(8.dp))
 
+                    val favoriteScale = remember { Animatable(1f) }
+                    var hasObservedFavoriteState by remember { mutableStateOf(false) }
+                    LaunchedEffect(isFavorite) {
+                        if (hasObservedFavoriteState) {
+                            favoriteScale.snapTo(1f)
+                            favoriteScale.animateTo(
+                                targetValue = if (isFavorite) 1.24f else 0.88f,
+                                animationSpec = tween(durationMillis = 120)
+                            )
+                            favoriteScale.animateTo(
+                                targetValue = 1f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            )
+                        } else {
+                            hasObservedFavoriteState = true
+                        }
+                    }
+                    val favoriteTint by animateColorAsState(
+                        targetValue = if (isFavorite) {
+                            palette.accentColor
+                        } else {
+                            lerp(palette.contentColor, palette.accentColor, 0.16f).copy(alpha = 0.88f)
+                        },
+                        animationSpec = tween(durationMillis = 200),
+                        label = "favorite_tint"
+                    )
+
                     IconButton(
-                        onClick = { showEqualizerSheet = true },
+                        onClick = onToggleFavorite,
+                        enabled = item != null,
                         modifier = Modifier
                             .size(48.dp)
-                            .testTag("open_equalizer_button")
+                            .testTag("audio_favorite_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.GraphicEq,
-                            contentDescription = stringResource(R.string.equalizer),
-                            tint = if (eqState.enabled) palette.accentColor else controlAccentTint,
-                            modifier = Modifier.size(26.dp)
-                        )
+                        AnimatedContent(
+                            targetState = isFavorite,
+                            transitionSpec = {
+                                (fadeIn(tween(150)) + scaleIn(tween(180), initialScale = 0.72f)) togetherWith
+                                    (fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.72f))
+                            },
+                            label = "favorite_icon"
+                        ) { favored ->
+                            Icon(
+                                imageVector = if (favored) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                contentDescription = stringResource(R.string.favorite),
+                                tint = favoriteTint,
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .graphicsLayer {
+                                        scaleX = favoriteScale.value
+                                        scaleY = favoriteScale.value
+                                    }
+                            )
+                        }
                     }
                 }
 
@@ -879,6 +916,15 @@ fun AudioPlayerScreen(
             onPlayIndex = {
                 controller.playQueueIndex(it)
                 showQueueSheet = false
+            },
+            onMoveItem = { fromIdx, toIdx ->
+                controller.moveQueueItem(fromIdx, toIdx)
+            },
+            onRemoveItem = { removeIdx ->
+                controller.removeQueueItem(removeIdx)
+            },
+            onUndoRemove = { entry ->
+                controller.undoRemoveQueueItem(entry)
             },
             onDismiss = { showQueueSheet = false }
         )
